@@ -1,4 +1,4 @@
-import { Module, Injectable, NotFoundException, BadRequestException, ConflictException, ServiceUnavailableException, Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
+import { Module, Injectable, Logger, NotFoundException, BadRequestException, ConflictException, ServiceUnavailableException, Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsOptional, IsString, IsNotEmpty, Min, ValidateNested } from 'class-validator';
@@ -67,6 +67,8 @@ class CreateFacturaDto {
   @IsString() @IsOptional() referenciaVR?: string;
   @IsString() @IsOptional() guia?: string;
   @IsString() @IsOptional() guiaTransportista?: string;
+  // Códigos de los viajes de Operaciones incluidos (OP-0012…): al emitirse se marcan como facturados.
+  @IsArray() @IsString({ each: true }) @IsOptional() viajesCodigos?: string[];
   @IsString() @IsOptional() ubigeoOrigen?: string;
   @IsString() @IsOptional() ubigeoDestino?: string;
   @IsString() @IsOptional() origen?: string;
@@ -144,6 +146,7 @@ function toData(dto: Partial<CreateFacturaDto>) {
   } else if (tipoDocCodigo !== undefined) {
     data.tipoDocCodigo = tipoDocCodigo;
   }
+  if (rest.viajesCodigos !== undefined) data.viajesCodigos = codigosViaje(rest.viajesCodigos);
   if (fecha) data.fecha = new Date(fecha);
   if (fechaVencimiento !== undefined) data.fechaVencimiento = fechaVencimiento ? new Date(fechaVencimiento) : null;
   if (monto !== undefined) {
@@ -153,6 +156,17 @@ function toData(dto: Partial<CreateFacturaDto>) {
     data.igv = igv;
   }
   return data;
+}
+
+// Códigos de viaje limpios: en mayúsculas, sin vacíos ni repetidos.
+function codigosViaje(codigos?: string[]): string[] {
+  return [...new Set((codigos ?? []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean))];
+}
+
+// El campo "factura" de un viaje es texto (antes se llenaba a mano) y puede tener varios números
+// separados por coma (un viaje facturado en dos comprobantes). Se agrega o quita uno sin tocar el resto.
+function numerosFactura(texto: string): string[] {
+  return String(texto || '').split(/\s*[,;]\s*/).map((x) => x.trim()).filter(Boolean);
 }
 
 function itemsCreate(items?: ItemDto[]) {
@@ -375,6 +389,7 @@ class FacturasService {
 
 @Injectable()
 class EmisionService {
+  private readonly log = new Logger('EmisionService');
   constructor(
     private prisma: PrismaService,
     private client: MifactClient,
@@ -625,8 +640,36 @@ class EmisionService {
         emitidoEn: new Date(), estadoSunat: this.estadoSunatDe(estadoDoc),
       },
     });
+    await this.marcarViajes(sedeId, id);
     const factura = await this.cargar(sedeId, id);
     return { factura, respuesta: { estado_documento: estadoDoc, errors: estadoDoc ? '' : resp.errors || '', sunat_description: nota || resp.sunat_description || '' } };
+  }
+
+  // Anota el número del comprobante en el campo "factura" de los viajes de Operaciones que incluye,
+  // para que salgan como facturados sin copiarlo a mano. Solo facturas y boletas, y solo mientras el
+  // comprobante vale ante SUNAT (en proceso o aceptado). Si queda rechazado o anulado, se quita.
+  // Nunca hace fallar la emisión: si algo sale mal aquí, solo se registra.
+  private async marcarViajes(sedeId: string, id: string) {
+    try {
+      const f = await this.prisma.factura.findFirst({
+        where: { id, sedeId },
+        select: { viajesCodigos: true, serie: true, correlativo: true, tipoDocCodigo: true, estadoDocumento: true },
+      });
+      if (!f?.viajesCodigos.length || !f.correlativo || !['01', '03'].includes(f.tipoDocCodigo)) return;
+      const numero = `${f.serie}-${f.correlativo}`;
+      const vale = ['101', '102', '103'].includes(f.estadoDocumento);
+      const viajes = await this.prisma.viaje.findMany({
+        where: { sedeId, codigo: { in: f.viajesCodigos, mode: 'insensitive' } },
+        select: { id: true, factura: true },
+      });
+      for (const v of viajes) {
+        const actuales = numerosFactura(v.factura);
+        const nuevos = vale ? (actuales.includes(numero) ? actuales : [...actuales, numero]) : actuales.filter((n) => n !== numero);
+        if (nuevos.join(', ') !== v.factura) await this.prisma.viaje.update({ where: { id: v.id }, data: { factura: nuevos.join(', ') } });
+      }
+    } catch (e: any) {
+      this.log.warn(`No se pudo marcar los viajes de la factura ${id}: ${e?.message || e}`);
+    }
   }
 
   // Si MiFact ya tiene el comprobante con ese número, toma su estado (sin reenviar). null si no lo tiene.
@@ -699,6 +742,7 @@ class EmisionService {
     const resp = await this.client.getEstatusInvoice(emisor, this.mapper.getEstatus(this.mapFactura(f, f.serie, f.correlativo), emisor as any));
     const estadoDoc = String(resp.estado_documento || f.estadoDocumento || '');
     await this.prisma.factura.update({ where: { id }, data: { estadoDocumento: estadoDoc, sunatDescripcion: resp.sunat_description || f.sunatDescripcion, estadoSunat: this.estadoSunatDe(estadoDoc) } });
+    await this.marcarViajes(sedeId, id);
     return this.cargar(sedeId, id);
   }
 
@@ -734,6 +778,7 @@ class EmisionService {
     const resp = await this.client.lowInvoice(emisor, this.mapper.lowInvoice(this.mapFactura(f, f.serie, f.correlativo), emisor as any, motivo || 'ANULACION'));
     const estadoDoc = String(resp.estado_documento || '105');
     await this.prisma.factura.update({ where: { id }, data: { estadoDocumento: estadoDoc, estadoSunat: 'Anulada', sunatDescripcion: resp.sunat_description || 'Anulación solicitada', ticket: resp.ticket_sunat || f.ticket } });
+    await this.marcarViajes(sedeId, id);
     return this.cargar(sedeId, id);
   }
 

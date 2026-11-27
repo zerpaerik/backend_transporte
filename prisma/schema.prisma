@@ -489,6 +489,9 @@ model Factura {
   direccion   String   @default("")
   fecha       DateTime @db.Date
   viaje       String   @default("-")
+  // Códigos de los viajes de Operaciones que incluye este comprobante (p. ej. OP-0012). Al emitirse,
+  // el número del comprobante se anota solo en el campo "factura" de cada uno de esos viajes.
+  viajesCodigos String[] @default([])
   monto       Float    @default(0)
   igv         Float    @default(0)
   estadoSunat String   @default("Emitida") // Emitida | Aceptada | Pagada | Anulada
