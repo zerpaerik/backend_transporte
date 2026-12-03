@@ -83,7 +83,17 @@ export class ViajesService {
       data: { ...toData(dto), sedeId, codigo, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
     });
   }
-  async update(sedeId: string, id: string, dto: UpdateViajeDto) { await this.findOne(sedeId, id); return this.prisma.viaje.update({ where: { id }, data: toData(dto) }); }
+  // Si cambia el destino o el tipo de carga se recalcula el bono del conductor (antes solo se
+  // calculaba al crear: un viaje programado sin destino, o corregido después, quedaba con bono 0 y
+  // la planilla no lo jalaba). Un bono ya pagado no se toca.
+  async update(sedeId: string, id: string, dto: UpdateViajeDto) {
+    const v = await this.findOne(sedeId, id);
+    const data: any = toData(dto);
+    if ((dto.destino !== undefined || dto.tipoCarga !== undefined) && !v.comisionPagada) {
+      data.comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? v.destino, dto.tipoCarga ?? v.tipoCarga);
+    }
+    return this.prisma.viaje.update({ where: { id }, data });
+  }
   async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id } }); }
 }
 

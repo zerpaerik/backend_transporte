@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
 
 class GenerarDto {
   @IsString() @IsNotEmpty() conductor: string;
@@ -48,7 +49,16 @@ const INCLUDE = { lineas: { orderBy: { orden: 'asc' as const } }, descuentos: { 
 
 @Injectable()
 class PlanillasService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private comisiones: ComisionesService) {}
+
+  // Bono del viaje para la planilla. Si el viaje quedó con bono 0 (registrado sin destino o
+  // corregido antes de que se recalculara al editar), se calcula con el tarifario y se guarda.
+  private async bonoDe(sedeId: string, v: { id: string; destino: string; tipoCarga: string; comisionChofer: number }) {
+    if (v.comisionChofer > 0) return v.comisionChofer;
+    const monto = await this.comisiones.montoPara(sedeId, v.destino, v.tipoCarga);
+    if (monto > 0) await this.prisma.viaje.update({ where: { id: v.id }, data: { comisionChofer: monto } });
+    return monto;
+  }
 
   withTotals(p: any) {
     const lineas = p.lineas ?? [];
@@ -133,6 +143,7 @@ class PlanillasService {
     for (const l of borrador?.lineas ?? []) if (l.sueldoDia > 0) diasConSueldo.add(dayISO(l.fecha));
     const baseOrden = borrador ? borrador.lineas.reduce((m, l) => Math.max(m, l.orden), -1) + 1 : 0;
 
+    const bonos = await Promise.all(nuevos.map((v) => this.bonoDe(sedeId, v)));
     const nuevasLineas = nuevos.map((v, i) => {
       const dia = dayISO(v.fechaViaje ?? v.createdAt);
       const primeraDelDia = !diasConSueldo.has(dia);
@@ -143,7 +154,7 @@ class PlanillasService {
         origen: v.origen || '',
         destino: v.destino || '',
         sueldoDia: primeraDelDia ? sueldoDia : 0,
-        comision: v.comisionChofer || 0,
+        comision: bonos[i],
         viaticos: 0,
         concepto: '',
         viajeId: v.id,
@@ -152,6 +163,15 @@ class PlanillasService {
     });
 
     if (borrador) {
+      // Líneas ya traídas con bono 0: al volver a "Traer viajes" se completan con el bono del viaje.
+      const sinBono = (borrador.lineas ?? []).filter((l) => l.viajeId && !(l.comision > 0));
+      if (sinBono.length) {
+        const vs = await this.prisma.viaje.findMany({ where: { sedeId, id: { in: sinBono.map((l) => l.viajeId!) }, comisionPagada: false } });
+        for (const v of vs) {
+          const monto = await this.bonoDe(sedeId, v);
+          if (monto > 0) await this.prisma.planillaLinea.updateMany({ where: { planillaId: borrador.id, viajeId: v.id }, data: { comision: monto } });
+        }
+      }
       if (nuevasLineas.length) {
         await this.prisma.planillaLinea.createMany({ data: nuevasLineas.map((l) => ({ ...l, planillaId: borrador.id })) });
       }
@@ -276,5 +296,5 @@ class PlanillasController {
   @Delete(':id') remove(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.remove(u.sedeId, id); }
 }
 
-@Module({ controllers: [PlanillasController], providers: [PlanillasService] })
+@Module({ imports: [ComisionesModule], controllers: [PlanillasController], providers: [PlanillasService] })
 export class PlanillasModule {}
