@@ -162,6 +162,7 @@ model Agenda {
   id          String   @id @default(uuid())
   fecha       DateTime @db.Date // día del servicio agendado
   cliente     String
+  empresa     String   @default("") // empresa (sede) que cubre el servicio, por su nombre; "" = sin asignar
   origen      String   @default("") // desde dónde sale la carga (puerto)
   destino     String   @default("") // a dónde va la carga (distrito)
   devolucion  String   @default("") // dónde se devuelve

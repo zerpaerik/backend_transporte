@@ -7,6 +7,8 @@ import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 class CreateAgendaDto {
   @IsDateString() fecha: string;
   @IsString() @IsNotEmpty() cliente: string;
+  // Empresa que cubre el servicio (MJG, MGR…): la agenda es compartida, así que se anota quién lo hace.
+  @IsString() @IsOptional() empresa?: string;
   @IsString() @IsOptional() origen?: string;
   @IsString() @IsOptional() destino?: string;
   @IsString() @IsOptional() devolucion?: string;
