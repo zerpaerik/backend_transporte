@@ -501,10 +501,11 @@ class EmisionService {
     if (base <= 0) e.push('el comprobante no tiene monto (cada línea debe tener un valor unitario mayor a 0)');
     if (items.some((it) => (it.valorUnitario || 0) <= 0)) e.push('hay líneas con valor unitario en 0 (SUNAT no acepta precios en cero)');
     if (items.some((it) => !t(it.descripcion))) e.push('hay líneas sin descripción');
-    // Detracción (transporte)
-    const total = Math.round(base * 1.18 * 100) / 100;
-    const sujetoDetr = (tipoDoc === '01' || tipoDoc === '03') && total > (emisor.umbralDetraccion ?? 400);
-    if (sujetoDetr) {
+    // Detracción (transporte): se decide con el mismo cálculo que se envía a MiFact. El umbral está
+    // en soles, así que una factura en dólares se compara convertida con su tipo de cambio (antes se
+    // comparaba en dólares y una de US$ 200 se emitía con detracción sin pasar por esta revisión).
+    const { calc } = this.mapper.sendInvoice(this.mapFactura(f, f.serie || '', f.correlativo || ''), emisor);
+    if (calc.sujetoDetraccion) {
       if (!t(emisor.ctaDetraccion)) e.push('el comprobante supera el umbral de detracción pero falta la CUENTA DE DETRACCIÓN (Banco de la Nación) en Datos del emisor');
       if (!t(f.ubigeoOrigen) || !t(f.ubigeoDestino)) e.push('la detracción de transporte requiere el ubigeo de origen y de destino');
       // Sin valor referencial el transporte va con VALOR_REF en 0: SUNAT lo rechaza y MiFact
