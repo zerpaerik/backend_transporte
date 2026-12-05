@@ -100,7 +100,8 @@ Para agregar/editar sedes, ver la tabla `sedes` (seed en `prisma/seed.ts`).
 1. **New Project → Deploy from GitHub repo** → `zerpaerik/backend_transporte`.
 2. Agregar el plugin **PostgreSQL** (Railway inyecta `DATABASE_URL`).
 3. Variables de entorno:
-   - `JWT_SECRET` = un secreto largo y aleatorio
+   - `JWT_SECRET` = un secreto largo y aleatorio (**obligatorio**: sin él, o con el valor de
+     ejemplo de `.env.example`, el backend no arranca)
    - `JWT_EXPIRES_IN` = `1d`
    - `FRONTEND_URL` = la URL del frontend (o `*` en demo)
 4. Build: `npm run build` · Start: `npm start`
