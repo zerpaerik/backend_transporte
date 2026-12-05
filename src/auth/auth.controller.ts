@@ -18,7 +18,7 @@ export class AuthController {
     return user;
   }
 
-  @Roles('Administrador', 'Operador', 'Mecánico', 'Conductor')
+  @Roles('Administrador', 'Operador', 'Mecánico', 'Conductor', 'Contable')
   @Post('cambiar-sede')
   cambiarSede(@CurrentUser() user: JwtUser, @Body() dto: CambiarSedeDto) {
     return this.auth.cambiarSede(user, dto.sedeId);
