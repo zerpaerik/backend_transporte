@@ -108,6 +108,21 @@ Para agregar/editar sedes, ver la tabla `sedes` (seed en `prisma/seed.ts`).
    (el `start` ejecuta `prisma migrate deploy` antes de arrancar).
 5. Para cargar datos de ejemplo la primera vez: `npm run seed` (Railway → Shell del servicio).
 
+## Lectura de documentos con IA (piloto, opcional)
+
+Lee constancias de pago (Cobranzas) y documentos con vencimiento (conductores y flota) para
+**proponer** los campos del formulario; la persona los revisa antes de guardar. Nunca guarda, emite
+ni paga sola, y si la IA falla o no está configurada las pantallas funcionan a mano como siempre.
+
+- Activar: `IA_PROVEEDOR=gemini` y `GEMINI_API_KEY` (llave de Google AI Studio). Modelo opcional en
+  `IA_MODELO` (por defecto `gemini-4-hydrogen`). En el **nivel gratuito** Google puede usar los
+  documentos enviados para mejorar sus productos; en el de pago no.
+- `POST /api/ia/leer-documento` devuelve los campos propuestos; `PATCH /api/ia/sugerencias/:id`
+  registra qué guardó la persona.
+- `GET /api/ia/metricas?dias=14` (Administrador): campos llenados por la IA y cuántos se corrigieron
+  (meta del piloto: menos de 1 de cada 10).
+- Los fallos quedan en los logs como `[ALERTA] IA_ERROR`.
+
 ## Estructura
 
 ```

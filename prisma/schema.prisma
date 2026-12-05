@@ -863,3 +863,27 @@ model DetraccionLote {
   @@index([sedeId])
   @@map("detraccion_lotes")
 }
+
+// Lecturas de documentos con IA (piloto): qué campos propuso la IA y qué guardó la persona, para
+// medir cuántos corrige. No guarda el documento (ese se adjunta por el flujo normal de cada pantalla).
+model IaSugerencia {
+  id               String    @id @default(uuid())
+  sedeId           String
+  usuarioId        String
+  tipo             String // comprobante_pago | vencimiento_documento
+  entidadId        String    @default("") // factura, conductor o vehículo donde se usó
+  proveedor        String // gemini
+  modelo           String
+  propuesta        Json // campos que propuso la IA (ya validados)
+  aplicados        Json? // campos que se llenaron en el formulario
+  final            Json? // lo que la persona guardó en esos campos
+  camposAplicados  Int       @default(0)
+  camposCorregidos Int?
+  estado           String    @default("propuesta") // propuesta | aceptada | descartada
+  duracionMs       Int       @default(0)
+  createdAt        DateTime  @default(now())
+  resueltaEn       DateTime?
+
+  @@index([sedeId, createdAt])
+  @@map("ia_sugerencias")
+}

@@ -11,6 +11,7 @@ const RUTAS_CON_ARCHIVOS: RegExp[] = [
   /^\/api\/conductores(\/[^/]+)?\/?$/i, // alta y edición de conductor (puede traer documentos adjuntos)
   /^\/api\/devoluciones\/[^/]+\/archivos(\/|$)/i, // citas de devolución
   /^\/api\/facturas\/[^/]+\/comprobantes-pago(\/|$)/i, // constancias de pago y documentos para el cobro
+  /^\/api\/ia\/leer-documento\/?$/i, // documento que lee la IA
 ];
 export const LIMITE_ARCHIVOS = '25mb';
 export const LIMITE_GENERAL = '1mb';

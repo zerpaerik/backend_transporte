@@ -34,6 +34,7 @@ import { DevolucionesModule } from './devoluciones/devoluciones.module';
 import { CotizacionesModule } from './cotizaciones/cotizaciones.module';
 import { DetraccionesModule } from './detracciones/detracciones.module';
 import { MonitoreoModule } from './monitoreo/monitoreo.module';
+import { IaModule } from './ia/ia.module';
 
 @Module({
   imports: [
@@ -68,6 +69,7 @@ import { MonitoreoModule } from './monitoreo/monitoreo.module';
     ProveedoresModule,
     AgendaModule,
     MonitoreoModule,
+    IaModule,
   ],
   controllers: [AppController],
   providers: [

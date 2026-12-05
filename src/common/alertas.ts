@@ -7,9 +7,9 @@ import { Logger } from '@nestjs/common';
 //   ERROR_SERVIDOR  error inesperado de la API (5xx)        ERROR_BD     error de la base de datos
 //   MIFACT_RECHAZO  comprobante rechazado por SUNAT (104)   MIFACT_ERROR MiFact no aceptó el envío
 //   GRE_RECHAZO     guía rechazada por SUNAT (104)          GRE_ERROR    MiFact no aceptó la guía
-//   FRONTEND        error de JavaScript en el navegador
+//   FRONTEND        error de JavaScript en el navegador     IA_ERROR     la lectura con IA falló (cuota, llave…)
 export type CategoriaAlerta =
-  | 'ERROR_SERVIDOR' | 'ERROR_BD' | 'MIFACT_RECHAZO' | 'MIFACT_ERROR' | 'GRE_RECHAZO' | 'GRE_ERROR' | 'FRONTEND';
+  | 'ERROR_SERVIDOR' | 'ERROR_BD' | 'MIFACT_RECHAZO' | 'MIFACT_ERROR' | 'GRE_RECHAZO' | 'GRE_ERROR' | 'FRONTEND' | 'IA_ERROR';
 
 const logger = new Logger('Alertas');
 
