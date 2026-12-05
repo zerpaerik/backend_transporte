@@ -1,20 +1,17 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { DateSerializerInterceptor } from './common/date-serializer.interceptor';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter';
+import { aplicarSeguridadHttp } from './common/http-security';
 
 // Zona horaria del backend: Perú (America/Lima). Se puede sobreescribir con la
 // variable de entorno TZ. Afecta a new Date(), rangos de fecha y logs.
 process.env.TZ = process.env.TZ || 'America/Lima';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  // Límite ampliado para permitir PDF en base64.
-  app.use(json({ limit: '25mb' }));
-  app.use(urlencoded({ extended: true, limit: '25mb' }));
+  // El cuerpo de las peticiones lo lee aplicarSeguridadHttp (con límite según la ruta).
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
 
   app.setGlobalPrefix('api');
 
@@ -24,6 +21,10 @@ async function bootstrap() {
       : true,
     credentials: true,
   });
+
+  // Después de CORS: así un error de tamaño (413) también lleva los encabezados CORS y el
+  // navegador muestra el mensaje en vez de un falso "sin conexión".
+  aplicarSeguridadHttp(app);
 
   app.useGlobalPipes(
     new ValidationPipe({
