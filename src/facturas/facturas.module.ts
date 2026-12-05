@@ -3,6 +3,7 @@ import { PartialType } from '@nestjs/mapped-types';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsOptional, IsString, IsNotEmpty, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
+import { BloqueosService } from '../prisma/bloqueos.service';
 import { Prisma } from '@prisma/client';
 import { inflateRawSync } from 'zlib';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
@@ -221,8 +222,9 @@ function xmlPlano(xml: string): Buffer {
   return metodo === 8 ? inflateRawSync(datos) : Buffer.from(datos);
 }
 
-// Comprobantes que se están enviando a MiFact en este momento (el backend corre en una instancia).
-const EMITIENDO = new Set<string>();
+// Tiempo máximo que se reserva un comprobante mientras se envía a MiFact (con sus reintentos). Si el
+// proceso se cae a mitad del envío, la reserva vence sola pasado este tiempo.
+const BLOQUEO_EMISION_MS = 10 * 60_000;
 
 @Injectable()
 class FacturasService {
@@ -400,6 +402,7 @@ class EmisionService {
     private mapper: MifactMapper,
     private mifactCfg: MifactConfigService,
     private valorRef: ValorReferencialService,
+    private bloqueos: BloqueosService,
   ) {}
 
   // Valor referencial de UN servicio: si tiene ámbito, se recalcula desde las tablas
@@ -528,16 +531,15 @@ class EmisionService {
     if (e.length) throw new BadRequestException('No se puede emitir: ' + e.join(' · ') + '.');
   }
 
-  // Un comprobante no puede enviarse dos veces a la vez (doble clic, dos pestañas): el segundo
-  // pedido se rechaza mientras el primero espera la respuesta de MiFact.
+  // Un comprobante no puede enviarse dos veces a la vez (doble clic, dos pestañas o dos instancias
+  // del backend): el segundo pedido se rechaza mientras el primero espera la respuesta de MiFact. La
+  // reserva vive en la base de datos, así vale aunque Railway levante más de una instancia.
   async emitir(sedeId: string, id: string) {
-    if (EMITIENDO.has(id)) throw new ConflictException('Este comprobante ya se está enviando a SUNAT; espera el resultado.');
-    EMITIENDO.add(id);
-    try {
-      return await this.emitirUnaVez(sedeId, id);
-    } finally {
-      EMITIENDO.delete(id);
-    }
+    return this.bloqueos.conBloqueo(
+      `emision:${id}`, BLOQUEO_EMISION_MS,
+      () => this.emitirUnaVez(sedeId, id),
+      () => new ConflictException('Este comprobante ya se está enviando a SUNAT; espera el resultado.'),
+    );
   }
 
   private async emitirUnaVez(sedeId: string, id: string) {

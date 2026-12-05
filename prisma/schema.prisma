@@ -891,3 +891,14 @@ model IaSugerencia {
   @@index([sedeId, createdAt])
   @@map("ia_sugerencias")
 }
+
+// Bloqueos cortos entre instancias del backend: una fila por operación en curso (p. ej. el envío de un
+// comprobante a SUNAT), para que no se haga dos veces a la vez. Vence sola si el proceso se cae.
+model Bloqueo {
+  clave     String   @id // p. ej. emision:<id de la factura>, gre:<id del viaje>
+  token     String // quién la tiene: solo ese proceso la suelta
+  hasta     DateTime // vencimiento
+  createdAt DateTime @default(now())
+
+  @@map("bloqueos")
+}

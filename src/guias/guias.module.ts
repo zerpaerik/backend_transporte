@@ -2,6 +2,7 @@ import { Module, Injectable, NotFoundException, BadRequestException, ConflictExc
 import { Type } from 'class-transformer';
 import { IsArray, IsDateString, IsIn, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
+import { BloqueosService } from '../prisma/bloqueos.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { alerta } from '../common/alertas';
 import { FacturacionElectronicaModule } from '../facturacion-electronica/facturacion-electronica.module';
@@ -48,8 +49,9 @@ class GuiaInputDto {
 class AnularGuiaDto { @IsString() @IsOptional() motivo?: string; }
 
 const TIPO_GUR = '31'; // guía de remisión del transportista
-// Viajes con una guía enviándose a MiFact en este momento (el backend corre en una instancia).
-const EMITIENDO_GRE = new Set<string>();
+// Tiempo máximo que se reserva un viaje mientras su guía se envía a MiFact (con sus reintentos). Si
+// el proceso se cae a mitad del envío, la reserva vence sola pasado este tiempo.
+const BLOQUEO_GRE_MS = 10 * 60_000;
 
 @Injectable()
 class GuiasService {
@@ -59,6 +61,7 @@ class GuiasService {
     private mapper: GreMapper,
     private cfg: MifactConfigService,
     private correlativos: CorrelativosService,
+    private bloqueos: BloqueosService,
   ) {}
 
   private fechaISO(d: any): string { return new Date(d).toISOString().slice(0, 10); }
@@ -196,15 +199,14 @@ class GuiasService {
     if (e.length) throw new BadRequestException('No se puede emitir la guía: ' + e.join(' · ') + '.');
   }
 
-  // Una guía por viaje a la vez: un doble clic no puede emitir dos guías del mismo traslado.
+  // Una guía por viaje a la vez: un doble clic (o dos instancias del backend) no puede emitir dos
+  // guías del mismo traslado. La reserva vive en la base de datos.
   async emitir(sedeId: string, viajeId: string, dto: GuiaInputDto) {
-    if (EMITIENDO_GRE.has(viajeId)) throw new ConflictException('Ya se está enviando una guía de este viaje; espera el resultado.');
-    EMITIENDO_GRE.add(viajeId);
-    try {
-      return await this.emitirUnaVez(sedeId, viajeId, dto);
-    } finally {
-      EMITIENDO_GRE.delete(viajeId);
-    }
+    return this.bloqueos.conBloqueo(
+      `gre:${viajeId}`, BLOQUEO_GRE_MS,
+      () => this.emitirUnaVez(sedeId, viajeId, dto),
+      () => new ConflictException('Ya se está enviando una guía de este viaje; espera el resultado.'),
+    );
   }
 
   private async emitirUnaVez(sedeId: string, viajeId: string, dto: GuiaInputDto) {

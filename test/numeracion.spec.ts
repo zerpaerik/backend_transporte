@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { capturarLogs, proveedor } from './utils';
+import { capturarLogs, proveedor, tablaBloqueos } from './utils';
 import { CorrelativosService } from '../src/facturacion-electronica/correlativos.service';
 import { MifactMapper } from '../src/facturacion-electronica/mifact.mapper';
 import { FacturasModule } from '../src/facturas/facturas.module';
@@ -100,7 +100,7 @@ describe('Emisión sin duplicar comprobantes en SUNAT', () => {
     };
     const correlativos = { reservar: async () => { const c = String(siguiente++).padStart(8, '0'); reservas.push(c); return c; } };
     const cfg = { integracionConfiguradaPara: () => true, esProd: false, ambiente: 'demo' };
-    const svc = new Emision(prisma, client, correlativos, new MifactMapper(), cfg, {});
+    const svc = new Emision(prisma, client, correlativos, new MifactMapper(), cfg, {}, tablaBloqueos().servicio);
     return { svc, id, envios, reservas, actual: () => f };
   }
 
@@ -183,7 +183,7 @@ describe('Emisión sin duplicar comprobantes en SUNAT', () => {
     assert.match(logs.alertas().slice(-1)[0], /^\[ALERTA\] MIFACT_ERROR · MiFact no aceptó FN01-00000008 · ruc="20616110340" · detalle="Token invalido"$/);
   });
 
-  it('doble clic: mientras se envía, un segundo intento se rechaza (409)', async () => {
+  it('doble clic: mientras se envía, un segundo intento se rechaza (409) gracias al bloqueo en la base', async () => {
     let liberar!: () => void;
     const pendiente = new Promise<any>((ok) => { liberar = () => ok(ACEPTADO); });
     const e = escenario({ respuestas: [() => pendiente] });

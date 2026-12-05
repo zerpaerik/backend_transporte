@@ -1,5 +1,36 @@
 import 'reflect-metadata';
 import { Logger, type LoggerService } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { BloqueosService } from '../src/prisma/bloqueos.service';
+import type { PrismaService } from '../src/prisma/prisma.service';
+
+/**
+ * Tabla "bloqueos" en memoria con las mismas reglas que PostgreSQL: la clave es única (crear una
+ * repetida da P2002) y updateMany/deleteMany solo tocan las filas que cumplen el filtro.
+ */
+export function tablaBloqueos() {
+  const filas = new Map<string, { clave: string; token: string; hasta: Date }>();
+  const bloqueo = {
+    create: async ({ data }: any) => {
+      if (filas.has(data.clave)) throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'prueba' });
+      filas.set(data.clave, { ...data });
+      return data;
+    },
+    updateMany: async ({ where, data }: any) => {
+      const f = filas.get(where.clave);
+      if (!f || !(f.hasta < where.hasta.lt)) return { count: 0 };
+      Object.assign(f, data);
+      return { count: 1 };
+    },
+    deleteMany: async ({ where }: any) => {
+      const f = filas.get(where.clave);
+      if (!f || f.token !== where.token) return { count: 0 };
+      filas.delete(where.clave);
+      return { count: 1 };
+    },
+  };
+  return { filas, bloqueo, servicio: new BloqueosService({ bloqueo } as unknown as PrismaService) };
+}
 
 /**
  * Servicio de un módulo aunque no esté exportado (los módulos llevan DTO, servicio y controlador
