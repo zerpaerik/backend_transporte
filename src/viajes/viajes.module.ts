@@ -3,6 +3,7 @@ import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsOptional, IsString, IsNotEmpty, IsNumber, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { idUnicoPorNombre } from '../common/nombres';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
 
 export class CreateViajeDto {
@@ -80,12 +81,24 @@ export class ViajesService {
     return 'OP-' + String(n).padStart(4, '0');
   }
 
+  // Id del conductor o cliente registrado con ese nombre (vacío si es externo o el nombre es ambiguo).
+  // La planilla busca los viajes del conductor por este id, no por cómo se escribió su nombre.
+  private async conductorIdDe(sedeId: string, nombre?: string) {
+    if (!nombre?.trim()) return '';
+    return idUnicoPorNombre(await this.prisma.conductor.findMany({ where: { sedeId }, select: { id: true, nombre: true } }), nombre);
+  }
+  private async clienteIdDe(sedeId: string, nombre?: string) {
+    if (!nombre?.trim()) return '';
+    return idUnicoPorNombre(await this.prisma.cliente.findMany({ where: { sedeId }, select: { id: true, nombre: true } }), nombre);
+  }
+
   async create(sedeId: string, dto: CreateViajeDto) {
     const codigo = await this.nextCodigo(sedeId);
     const cli = await this.prisma.cliente.findFirst({ where: { sedeId, nombre: dto.cliente } });
     const comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? '', dto.tipoCarga ?? '');
+    const [conductorId, clienteId] = await Promise.all([this.conductorIdDe(sedeId, dto.conductor), this.clienteIdDe(sedeId, dto.cliente)]);
     return this.prisma.viaje.create({
-      data: { ...toData(dto), sedeId, codigo, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
+      data: { ...toData(dto), sedeId, codigo, conductorId, clienteId, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
       omit: SIN_ADJUNTO_LEGADO,
     });
   }
@@ -95,6 +108,8 @@ export class ViajesService {
   async update(sedeId: string, id: string, dto: UpdateViajeDto) {
     const v = await this.findOne(sedeId, id);
     const data: any = toData(dto);
+    if (dto.conductor !== undefined) data.conductorId = await this.conductorIdDe(sedeId, dto.conductor);
+    if (dto.cliente !== undefined) data.clienteId = await this.clienteIdDe(sedeId, dto.cliente);
     if ((dto.destino !== undefined || dto.tipoCarga !== undefined) && !v.comisionPagada) {
       data.comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? v.destino, dto.tipoCarga ?? v.tipoCarga);
     }

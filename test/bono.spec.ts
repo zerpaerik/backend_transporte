@@ -54,11 +54,30 @@ describe('Bono al registrar y editar el viaje', () => {
         create: async (a: any) => { escritos.push(a.data); return { id: 'nuevo', ...a.data }; },
         update: async (a: any) => { escritos.push(a.data); return { ...viaje, ...a.data }; },
       },
-      cliente: { findFirst: async () => null },
+      cliente: { findFirst: async () => null, findMany: async () => [{ id: 'cl-acme', nombre: 'ACME S.A.C.' }] },
+      conductor: { findMany: async () => [{ id: 'c-juan', nombre: 'JUAN PEREZ' }, { id: 'c-luis', nombre: 'LUIS ROJAS' }] },
     };
     return { svc: new ViajesService(prisma as any, comisiones()), escritos };
   }
   const base = { id: 'v1', destino: '', tipoCarga: 'GENERAL', comisionPagada: false, comisionChofer: 0 };
+
+  it('al registrar el viaje se guardan los ids del conductor y del cliente registrados', async () => {
+    const { svc, escritos } = servicio(base);
+    await svc.create('s1', { placaTracto: 'AAA-111', cliente: 'acme s.a.c.', operacion: 'IMPO', conductor: ' juan  perez' } as any);
+    assert.equal(escritos[0].conductorId, 'c-juan');
+    assert.equal(escritos[0].clienteId, 'cl-acme');
+    await svc.create('s1', { placaTracto: 'AAA-111', cliente: 'POR ASIGNAR', operacion: 'IMPO', conductor: 'EXTERNO TERCERO' } as any);
+    assert.equal(escritos[1].conductorId, '', 'conductor externo: sin id');
+    assert.equal(escritos[1].clienteId, '');
+  });
+
+  it('al cambiar el conductor o el cliente se actualiza su id; si no cambian, no se tocan', async () => {
+    const { svc, escritos } = servicio({ ...base, conductor: 'JUAN PEREZ', conductorId: 'c-juan' });
+    await svc.update('s1', 'v1', { conductor: 'LUIS ROJAS' });
+    assert.equal(escritos[0].conductorId, 'c-luis');
+    await svc.update('s1', 'v1', { observacion: 'x' });
+    assert.equal('conductorId' in escritos[1] || 'clienteId' in escritos[1], false);
+  });
 
   it('al registrar el viaje se calcula su bono', async () => {
     const { svc, escritos } = servicio(base);

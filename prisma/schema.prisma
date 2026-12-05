@@ -227,6 +227,7 @@ model Planilla {
   id                String              @id @default(uuid())
   sedeId            String
   conductor         String
+  conductorId       String              @default("") // conductor registrado (los viajes se buscan por este id)
   semanaDesde       DateTime            @db.Date
   semanaHasta       DateTime            @db.Date
   sueldoDia         Float               @default(0)
@@ -342,7 +343,9 @@ model Viaje {
   placaTracto       String
   carreta           String    @default("")
   conductor         String    @default("")
+  conductorId       String    @default("") // conductor registrado; vacío si es externo o no se encontró
   cliente           String // cliente que SOLICITA el servicio (p. ej. agencia de aduana)
+  clienteId         String    @default("") // cliente del catálogo; vacío si no está registrado
   clienteFactura    String    @default("") // a quién se factura; si vacío, se factura al solicitante
   operacion         String // IMPO | EXPO | Carga suelta
   contenedor        String
@@ -400,6 +403,7 @@ model Viaje {
   sedeId String
 
   @@index([sedeId])
+  @@index([sedeId, conductorId])
   @@map("viajes")
 }
 
