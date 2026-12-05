@@ -47,12 +47,14 @@ class FotoDto {
   @IsString() @IsOptional() fotoMime?: string;
 }
 
-// Convierte la foto (binario) a data URI y quita los bytes crudos de la respuesta.
+// La foto no viaja en las respuestas (se repetía en cada carga de la lista): solo se indica si
+// existe y la imagen se descarga aparte con GET :id/foto. fotoMime se guarda y se borra siempre
+// junto con la foto, así que basta para saber si hay una sin leer los bytes.
+const SIN_FOTO = { foto: true } as const;
 function mapFoto(row: any) {
   if (!row) return row;
-  const foto = row.foto ? `data:${row.fotoMime || 'image/jpeg'};base64,${Buffer.from(row.foto).toString('base64')}` : null;
-  const { foto: _f, fotoMime: _m, ...rest } = row;
-  return { ...rest, foto };
+  const { foto: _f, fotoMime, ...rest } = row;
+  return { ...rest, tieneFoto: !!fotoMime };
 }
 
 @Injectable()
@@ -60,26 +62,33 @@ class ConductoresService {
   constructor(private prisma: PrismaService) {}
 
   async findAll(sedeId: string) {
-    const cs = await this.prisma.conductor.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' }, include: { documentos: { select: DOC_SELECT } } });
+    const cs = await this.prisma.conductor.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' }, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO });
     return cs.map(mapFoto);
   }
   async findOne(sedeId: string, id: string) {
-    const c = await this.prisma.conductor.findFirst({ where: { id, sedeId }, include: { documentos: { select: DOC_SELECT } } });
+    const c = await this.prisma.conductor.findFirst({ where: { id, sedeId }, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO });
     if (!c) throw new NotFoundException('Conductor no encontrado');
     return mapFoto(c);
+  }
+  async foto(sedeId: string, id: string) {
+    const c = await this.prisma.conductor.findFirst({ where: { id, sedeId }, select: { foto: true, fotoMime: true } });
+    if (!c) throw new NotFoundException('Conductor no encontrado');
+    if (!c.foto) throw new NotFoundException('Este conductor no tiene foto');
+    return { mime: c.fotoMime || 'image/jpeg', base64: Buffer.from(c.foto).toString('base64') };
   }
   async create(sedeId: string, dto: CreateConductorDto) {
     const { documentos, ...rest } = dto;
     const c = await this.prisma.conductor.create({
       data: { ...rest, sedeId, categoria: rest.categoria ?? '', telefono: rest.telefono ?? '', documentos: { create: (documentos ?? []).map((d) => ({ tipo: d.tipo, numero: d.numero ?? '', vencimiento: new Date(d.vencimiento), ...(d.archivoBase64 ? { archivo: Buffer.from(d.archivoBase64, 'base64'), archivoNombre: d.archivoNombre ?? 'documento.pdf', archivoMime: d.archivoMime ?? 'application/pdf' } : {}) })) } },
       include: { documentos: { select: DOC_SELECT } },
+      omit: SIN_FOTO,
     });
     return mapFoto(c);
   }
   async update(sedeId: string, id: string, dto: UpdateConductorDto) {
     await this.findOne(sedeId, id);
     const { documentos, ...rest } = dto;
-    const c = await this.prisma.conductor.update({ where: { id }, data: rest, include: { documentos: { select: DOC_SELECT } } });
+    const c = await this.prisma.conductor.update({ where: { id }, data: rest, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO });
     return mapFoto(c);
   }
   async setFoto(sedeId: string, id: string, dto: FotoDto) {
@@ -92,7 +101,7 @@ class ConductoresService {
     await this.prisma.conductor.update({ where: { id }, data: { foto: null, fotoMime: null } });
     return this.findOne(sedeId, id);
   }
-  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.conductor.delete({ where: { id } }); }
+  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return mapFoto(await this.prisma.conductor.delete({ where: { id }, omit: SIN_FOTO })); }
 
   // --- Documentos ---
   async addDoc(sedeId: string, id: string, dto: DocumentoDto) {
@@ -128,6 +137,7 @@ class ConductoresController {
   @Patch(':id') update(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: UpdateConductorDto) { return this.service.update(u.sedeId, id, dto); }
   @Delete(':id') remove(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.remove(u.sedeId, id); }
 
+  @Roles('Administrador', 'Operador', 'Mecánico', 'Conductor') @Get(':id/foto') foto(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.foto(u.sedeId, id); }
   @Patch(':id/foto') setFoto(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: FotoDto) { return this.service.setFoto(u.sedeId, id, dto); }
   @Delete(':id/foto') removeFoto(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.removeFoto(u.sedeId, id); }
 

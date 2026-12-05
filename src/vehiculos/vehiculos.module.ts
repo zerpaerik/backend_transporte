@@ -46,29 +46,37 @@ class FotoDto {
   @IsString() @IsOptional() fotoMime?: string;
 }
 
-// Convierte la foto (binario) a data URI y quita los bytes crudos de la respuesta.
+// La foto no viaja en las respuestas (se repetía en cada carga de la lista): solo se indica si
+// existe y la imagen se descarga aparte con GET :id/foto. fotoMime se guarda y se borra siempre
+// junto con la foto, así que basta para saber si hay una sin leer los bytes.
+const SIN_FOTO = { foto: true } as const;
 function mapFoto(row: any) {
   if (!row) return row;
-  const foto = row.foto ? `data:${row.fotoMime || 'image/jpeg'};base64,${Buffer.from(row.foto).toString('base64')}` : null;
-  const { foto: _f, fotoMime: _m, ...rest } = row;
-  return { ...rest, foto };
+  const { foto: _f, fotoMime, ...rest } = row;
+  return { ...rest, tieneFoto: !!fotoMime };
 }
 
 @Injectable()
 class VehiculosService {
   constructor(private prisma: PrismaService) {}
   async findAll(sedeId: string) {
-    const vs = await this.prisma.vehiculo.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' }, include: { documentos: { select: DOC_SELECT } } });
+    const vs = await this.prisma.vehiculo.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' }, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO });
     return vs.map(mapFoto);
   }
   async findOne(sedeId: string, id: string) {
-    const v = await this.prisma.vehiculo.findFirst({ where: { id, sedeId }, include: { documentos: { select: DOC_SELECT } } });
+    const v = await this.prisma.vehiculo.findFirst({ where: { id, sedeId }, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO });
     if (!v) throw new NotFoundException('Vehículo no encontrado');
     return mapFoto(v);
   }
-  async create(sedeId: string, dto: CreateVehiculoDto) { return mapFoto(await this.prisma.vehiculo.create({ data: { ...dto, sedeId } as any, include: { documentos: { select: DOC_SELECT } } })); }
-  async update(sedeId: string, id: string, dto: UpdateVehiculoDto) { await this.findOne(sedeId, id); return mapFoto(await this.prisma.vehiculo.update({ where: { id }, data: dto, include: { documentos: { select: DOC_SELECT } } })); }
-  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.vehiculo.delete({ where: { id } }); }
+  async create(sedeId: string, dto: CreateVehiculoDto) { return mapFoto(await this.prisma.vehiculo.create({ data: { ...dto, sedeId } as any, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO })); }
+  async update(sedeId: string, id: string, dto: UpdateVehiculoDto) { await this.findOne(sedeId, id); return mapFoto(await this.prisma.vehiculo.update({ where: { id }, data: dto, include: { documentos: { select: DOC_SELECT } }, omit: SIN_FOTO })); }
+  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return mapFoto(await this.prisma.vehiculo.delete({ where: { id }, omit: SIN_FOTO })); }
+  async foto(sedeId: string, id: string) {
+    const v = await this.prisma.vehiculo.findFirst({ where: { id, sedeId }, select: { foto: true, fotoMime: true } });
+    if (!v) throw new NotFoundException('Vehículo no encontrado');
+    if (!v.foto) throw new NotFoundException('Este vehículo no tiene foto');
+    return { mime: v.fotoMime || 'image/jpeg', base64: Buffer.from(v.foto).toString('base64') };
+  }
   async setFoto(sedeId: string, id: string, dto: FotoDto) {
     await this.findOne(sedeId, id);
     await this.prisma.vehiculo.update({ where: { id }, data: { foto: Buffer.from(dto.fotoBase64, 'base64'), fotoMime: dto.fotoMime ?? 'image/jpeg' } });
@@ -114,6 +122,7 @@ class VehiculosController {
   @Patch(':id') update(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: UpdateVehiculoDto) { return this.service.update(u.sedeId, id, dto); }
   @Roles('Administrador') @Delete(':id') remove(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.remove(u.sedeId, id); }
 
+  @Roles('Administrador', 'Operador', 'Mecánico', 'Conductor') @Get(':id/foto') foto(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.foto(u.sedeId, id); }
   @Patch(':id/foto') setFoto(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: FotoDto) { return this.service.setFoto(u.sedeId, id, dto); }
   @Delete(':id/foto') removeFoto(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.removeFoto(u.sedeId, id); }
 

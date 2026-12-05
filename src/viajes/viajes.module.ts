@@ -47,6 +47,10 @@ function toData(dto: Partial<CreateViajeDto>) {
   return data;
 }
 
+// Adjunto único legado de la cita (reemplazado por citaArchivos): es binario y no se usa en las
+// pantallas, así que no viaja en las respuestas de viajes.
+const SIN_ADJUNTO_LEGADO = { citaArchivo: true } as const;
+
 @Injectable()
 export class ViajesService {
   constructor(private prisma: PrismaService, private comisiones: ComisionesService) {}
@@ -56,15 +60,16 @@ export class ViajesService {
     return this.prisma.viaje.findMany({
       where: { sedeId, ...(soloConductor ? { conductor: soloConductor } : {}) },
       orderBy: { createdAt: 'desc' },
+      omit: SIN_ADJUNTO_LEGADO,
     });
   }
   async findOne(sedeId: string, id: string) {
-    const v = await this.prisma.viaje.findFirst({ where: { id, sedeId } });
+    const v = await this.prisma.viaje.findFirst({ where: { id, sedeId }, omit: SIN_ADJUNTO_LEGADO });
     if (!v) throw new NotFoundException('Viaje no encontrado');
     return v;
   }
   async findByCodigo(sedeId: string, codigo: string) {
-    const v = await this.prisma.viaje.findFirst({ where: { sedeId, codigo: codigo.trim().toUpperCase() } });
+    const v = await this.prisma.viaje.findFirst({ where: { sedeId, codigo: codigo.trim().toUpperCase() }, omit: SIN_ADJUNTO_LEGADO });
     if (!v) throw new NotFoundException('No existe un viaje con ese código');
     return v;
   }
@@ -81,6 +86,7 @@ export class ViajesService {
     const comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? '', dto.tipoCarga ?? '');
     return this.prisma.viaje.create({
       data: { ...toData(dto), sedeId, codigo, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
+      omit: SIN_ADJUNTO_LEGADO,
     });
   }
   // Si cambia el destino o el tipo de carga se recalcula el bono del conductor (antes solo se
@@ -92,9 +98,9 @@ export class ViajesService {
     if ((dto.destino !== undefined || dto.tipoCarga !== undefined) && !v.comisionPagada) {
       data.comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? v.destino, dto.tipoCarga ?? v.tipoCarga);
     }
-    return this.prisma.viaje.update({ where: { id }, data });
+    return this.prisma.viaje.update({ where: { id }, data, omit: SIN_ADJUNTO_LEGADO });
   }
-  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id } }); }
+  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id }, omit: SIN_ADJUNTO_LEGADO }); }
 }
 
 @Controller('viajes')
