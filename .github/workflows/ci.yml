@@ -34,3 +34,6 @@ jobs:
 
       - name: Compilar (prisma generate + nest build)
         run: npm run build
+
+      - name: Pruebas (bono, detracción y numeración)
+        run: npm test

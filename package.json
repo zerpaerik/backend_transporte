@@ -14,7 +14,9 @@
     "seed": "ts-node prisma/seed.ts",
     "limpiar": "ts-node prisma/limpiar.ts",
     "sedes": "ts-node prisma/sedes.ts",
-    "bonos": "ts-node prisma/bonos.ts"
+    "bonos": "ts-node prisma/bonos.ts",
+    "pretest": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\"",
+    "test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/**/*.spec.js\""
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
