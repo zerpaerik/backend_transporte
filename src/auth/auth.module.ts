@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { jwtSecret } from './jwt-secret';
+import { LoginAttemptsService } from './login-attempts.service';
 
 @Module({
   imports: [
@@ -18,6 +19,6 @@ import { jwtSecret } from './jwt-secret';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, LoginAttemptsService],
 })
 export class AuthModule {}
