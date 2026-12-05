@@ -271,13 +271,14 @@ class GuiasService {
     return { guia: actualizada, respuesta: { estado_documento: estadoDoc, errors: estadoDoc ? '' : resp.errors || '', sunat_description: resp.sunat_description || '' } };
   }
 
+  // Las listas de guías no llevan el XML ni el CDR (pesan y no se muestran): igual que en facturas.
   async listar(sedeId: string, viajeId: string) {
-    return this.prisma.guiaTransportista.findMany({ where: { sedeId, viajeId }, orderBy: { createdAt: 'desc' } });
+    return this.prisma.guiaTransportista.findMany({ where: { sedeId, viajeId }, orderBy: { createdAt: 'desc' }, omit: { xml: true, cdr: true } });
   }
 
   // Todas las guías de la sede (para la pantalla de gestión de GRE).
   async listarTodas(sedeId: string) {
-    return this.prisma.guiaTransportista.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' } });
+    return this.prisma.guiaTransportista.findMany({ where: { sedeId }, orderBy: { createdAt: 'desc' }, omit: { xml: true, cdr: true } });
   }
 
   private async cargar(sedeId: string, id: string) {

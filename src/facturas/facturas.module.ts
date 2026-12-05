@@ -226,8 +226,10 @@ const EMITIENDO = new Set<string>();
 @Injectable()
 class FacturasService {
   constructor(private prisma: PrismaService) {}
+  // La lista no lleva el XML ni el CDR de cada comprobante: pesan y la respuesta crecía con cada
+  // emisión. Se entregan aparte al descargarlos (GET :id/xml).
   async findAll(sedeId: string) {
-    const fs = await this.prisma.factura.findMany({ where: { sedeId }, orderBy: ORDEN_COMPROBANTES, include: FACTURA_INCLUDE });
+    const fs = await this.prisma.factura.findMany({ where: { sedeId }, orderBy: ORDEN_COMPROBANTES, include: FACTURA_INCLUDE, omit: { xml: true, cdr: true } });
     return [...fs.filter((f) => !f.correlativo), ...fs.filter((f) => f.correlativo)];
   }
   async findOne(sedeId: string, id: string) {
