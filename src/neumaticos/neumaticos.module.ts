@@ -2,7 +2,7 @@ import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, De
 import { PartialType } from '@nestjs/mapped-types';
 import { IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 
 class CreateNeumaticoDto {
   @IsString() @IsNotEmpty() placa: string;
@@ -30,6 +30,8 @@ class NeumaticosService {
   async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.neumatico.delete({ where: { id } }); }
 }
 
+// Neumáticos: los mismos roles que en el menú.
+@Roles('Administrador', 'Mecánico')
 @Controller('neumaticos')
 class NeumaticosController {
   constructor(private readonly service: NeumaticosService) {}

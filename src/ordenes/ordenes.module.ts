@@ -2,7 +2,7 @@ import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, De
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsNumber, IsOptional, IsString, IsNotEmpty, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 
 class CreateOrdenDto {
   @IsDateString() fecha: string;
@@ -36,6 +36,8 @@ class OrdenesService {
   async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.ordenTrabajo.delete({ where: { id } }); }
 }
 
+// Mantenimiento: los mismos roles que en el menú.
+@Roles('Administrador', 'Mecánico')
 @Controller('ordenes')
 class OrdenesController {
   constructor(private readonly service: OrdenesService) {}

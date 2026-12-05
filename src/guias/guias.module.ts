@@ -2,7 +2,7 @@ import { Module, Injectable, NotFoundException, BadRequestException, ConflictExc
 import { Type } from 'class-transformer';
 import { IsArray, IsDateString, IsIn, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { FacturacionElectronicaModule } from '../facturacion-electronica/facturacion-electronica.module';
 import { GreClient } from '../facturacion-electronica/gre.client';
 import { GreMapper, type GreInput } from '../facturacion-electronica/gre.mapper';
@@ -319,6 +319,8 @@ class GuiasService {
   }
 }
 
+// GRE del transportista: los mismos roles que en el menú (y Operaciones, desde donde también se emite).
+@Roles('Administrador', 'Operador')
 @Controller('gre')
 class GuiasController {
   constructor(private readonly service: GuiasService) {}

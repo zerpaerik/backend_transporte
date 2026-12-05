@@ -2,7 +2,7 @@ import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, De
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsOptional, IsString, IsNotEmpty, IsNumber, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
 
 export class CreateViajeDto {
@@ -103,6 +103,8 @@ export class ViajesService {
   async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id }, omit: SIN_ADJUNTO_LEGADO }); }
 }
 
+// Operaciones: los mismos roles que en el menú.
+@Roles('Administrador', 'Operador')
 @Controller('viajes')
 class ViajesController {
   constructor(private readonly service: ViajesService) {}

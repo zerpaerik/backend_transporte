@@ -2,7 +2,7 @@ import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, De
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 
 class CreateRepuestoDto {
   @IsString() @IsNotEmpty() nombre: string;
@@ -37,6 +37,8 @@ class RepuestosService {
   async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.repuesto.delete({ where: { id } }); }
 }
 
+// Repuestos: los mismos roles que en el menú.
+@Roles('Administrador', 'Mecánico')
 @Controller('repuestos')
 class RepuestosController {
   constructor(private readonly service: RepuestosService) {}
