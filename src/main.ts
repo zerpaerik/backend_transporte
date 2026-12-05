@@ -2,7 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { DateSerializerInterceptor } from './common/date-serializer.interceptor';
-import { PrismaExceptionFilter } from './common/prisma-exception.filter';
+import { aplicarFiltrosDeErrores } from './common/errores.filter';
 import { aplicarSeguridadHttp } from './common/http-security';
 
 // Zona horaria del backend: Perú (America/Lima). Se puede sobreescribir con la
@@ -35,7 +35,8 @@ async function bootstrap() {
   );
 
   app.useGlobalInterceptors(new DateSerializerInterceptor());
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  // Errores de Prisma traducidos (409/404) y alertas en el log de todo error del servidor.
+  aplicarFiltrosDeErrores(app);
 
   const port = process.env.PORT ? Number(process.env.PORT) : 3001;
   await app.listen(port, '0.0.0.0');

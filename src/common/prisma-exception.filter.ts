@@ -1,6 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { alerta } from './alertas';
 
 // Traduce errores conocidos de Prisma a respuestas HTTP claras
 // (evita los 500 genéricos ante duplicados / no encontrado).
@@ -23,6 +24,9 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       return res.status(HttpStatus.NOT_FOUND).json({ statusCode: HttpStatus.NOT_FOUND, error: 'Not Found', message: 'Registro no encontrado.' });
     }
 
+    // Cualquier otro error de la base de datos se respondía sin dejar rastro: queda como alerta.
+    const req = host.switchToHttp().getRequest<Request>();
+    alerta('ERROR_BD', exception.message, { codigo: exception.code, ruta: `${req.method} ${(req.originalUrl || req.url || '').split('?')[0]}` });
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({ statusCode: HttpStatus.INTERNAL_SERVER_ERROR, error: 'Internal Server Error', message: 'Error de base de datos.' });
   }
 }

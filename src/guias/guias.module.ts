@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsDateString, IsIn, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { alerta } from '../common/alertas';
 import { FacturacionElectronicaModule } from '../facturacion-electronica/facturacion-electronica.module';
 import { GreClient } from '../facturacion-electronica/gre.client';
 import { GreMapper, type GreInput } from '../facturacion-electronica/gre.mapper';
@@ -261,6 +262,12 @@ class GuiasService {
       correlativo = await this.correlativos.reservar(sedeId, TIPO_GUR, serie);
     }
     const estadoDoc = String(resp.estado_documento || '');
+    // Rechazo de SUNAT (104) o envío que MiFact no aceptó: queda como alerta en el log.
+    if (estadoDoc === '104') {
+      alerta('GRE_RECHAZO', `Guía ${serie}-${correlativo} rechazada por SUNAT`, { ruc: c.emisor.ruc, detalle: resp.sunat_description || resp.errors });
+    } else if (!estadoDoc && resp.errors) {
+      alerta('GRE_ERROR', `MiFact no aceptó la guía ${serie}-${correlativo}`, { ruc: c.emisor.ruc, detalle: resp.errors });
+    }
     const actualizada = await this.prisma.guiaTransportista.update({
       where: { id: guiaId },
       data: {
@@ -298,7 +305,11 @@ class GuiasService {
     if (!g.correlativo) throw new BadRequestException('La guía aún no fue emitida.');
     const e = await this.emisorDe(sedeId);
     const resp = await this.gre.getEstatusGuia(e, this.mapper.getEstatus(this.clave(g), this.emisorMap(e)));
-    await this.prisma.guiaTransportista.update({ where: { id }, data: { estadoDocumento: String(resp.estado_documento || g.estadoDocumento || ''), sunatDescripcion: resp.sunat_description || g.sunatDescripcion } });
+    const estadoDoc = String(resp.estado_documento || g.estadoDocumento || '');
+    if (estadoDoc === '104' && g.estadoDocumento !== '104') {
+      alerta('GRE_RECHAZO', `Guía ${g.serie}-${g.correlativo} rechazada por SUNAT (al consultar su estado)`, { ruc: e.ruc, detalle: resp.sunat_description });
+    }
+    await this.prisma.guiaTransportista.update({ where: { id }, data: { estadoDocumento: estadoDoc, sunatDescripcion: resp.sunat_description || g.sunatDescripcion } });
     return this.cargar(sedeId, id);
   }
   async pdf(sedeId: string, id: string) {

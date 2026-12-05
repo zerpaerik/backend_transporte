@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { inflateRawSync } from 'zlib';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { alerta } from '../common/alertas';
 import { FacturacionElectronicaModule } from '../facturacion-electronica/facturacion-electronica.module';
 import { MifactClient } from '../facturacion-electronica/mifact.client';
 import { MifactConfigService } from '../facturacion-electronica/mifact-config.service';
@@ -627,6 +628,12 @@ class EmisionService {
   // Guarda en el comprobante el resultado de MiFact (envío o consulta de estado).
   private async guardarRespuesta(sedeId: string, id: string, serie: string, correlativo: string, tipoDoc: string, calc: any, emisor: any, resp: any, nota = '') {
     const estadoDoc = String(resp.estado_documento || '');
+    // Rechazo de SUNAT (104) o envío que MiFact no aceptó: queda como alerta en el log.
+    if (estadoDoc === '104') {
+      alerta('MIFACT_RECHAZO', `${serie}-${correlativo} rechazado por SUNAT`, { ruc: emisor.ruc, codigo: resp.sunat_responsecode, detalle: resp.sunat_description || resp.errors });
+    } else if (!estadoDoc && resp.errors) {
+      alerta('MIFACT_ERROR', `MiFact no aceptó ${serie}-${correlativo}`, { ruc: emisor.ruc, detalle: resp.errors });
+    }
     await this.prisma.factura.update({
       where: { id },
       data: {
@@ -744,6 +751,9 @@ class EmisionService {
     if (!f.correlativo) throw new BadRequestException('El comprobante aún no fue emitido.');
     const resp = await this.client.getEstatusInvoice(emisor, this.mapper.getEstatus(this.mapFactura(f, f.serie, f.correlativo), emisor as any));
     const estadoDoc = String(resp.estado_documento || f.estadoDocumento || '');
+    if (estadoDoc === '104' && f.estadoDocumento !== '104') {
+      alerta('MIFACT_RECHAZO', `${f.serie}-${f.correlativo} rechazado por SUNAT (al consultar su estado)`, { ruc: emisor.ruc, detalle: resp.sunat_description });
+    }
     await this.prisma.factura.update({ where: { id }, data: { estadoDocumento: estadoDoc, sunatDescripcion: resp.sunat_description || f.sunatDescripcion, estadoSunat: this.estadoSunatDe(estadoDoc) } });
     await this.marcarViajes(sedeId, id);
     return this.cargar(sedeId, id);

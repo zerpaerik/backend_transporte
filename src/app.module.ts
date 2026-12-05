@@ -33,6 +33,7 @@ import { AgendaModule } from './agenda/agenda.module';
 import { DevolucionesModule } from './devoluciones/devoluciones.module';
 import { CotizacionesModule } from './cotizaciones/cotizaciones.module';
 import { DetraccionesModule } from './detracciones/detracciones.module';
+import { MonitoreoModule } from './monitoreo/monitoreo.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { DetraccionesModule } from './detracciones/detracciones.module';
     PeajesModule,
     ProveedoresModule,
     AgendaModule,
+    MonitoreoModule,
   ],
   controllers: [AppController],
   providers: [
