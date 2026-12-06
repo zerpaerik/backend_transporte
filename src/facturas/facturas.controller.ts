@@ -1,5 +1,6 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { rangoDe } from '../common/rango-fechas';
 import { CreateFacturaDto, UpdateFacturaDto, AnularDto, CorreoDto, PagoDto, AbonoDto, DetraccionDto, ComprobantePagoDto } from './facturas.dto';
 import { FacturasService } from './facturas.service';
 import { EmisionService } from './emision.service';
@@ -9,7 +10,7 @@ export class FacturasController {
   constructor(private readonly service: FacturasService, private readonly emision: EmisionService) {}
   // Consulta y cobranza: mismos roles que Cobranzas y Detracciones en el menú. El Contable solo
   // consulta los comprobantes y registra su cobro; no los crea, edita, emite ni anula.
-  @Roles('Administrador', 'Operador', 'Contable') @Get() findAll(@CurrentUser() u: JwtUser) { return this.service.findAll(u.sedeId); }
+  @Roles('Administrador', 'Operador', 'Contable') @Get() findAll(@CurrentUser() u: JwtUser, @Query('desde') desde?: string, @Query('hasta') hasta?: string) { return this.service.findAll(u.sedeId, rangoDe(desde, hasta)); }
   // Antes de ':id' para que Nest no lo tome como un id.
   @Roles('Administrador') @Get('revisar-numeracion') revisarNumeracion(@CurrentUser() u: JwtUser) { return this.emision.revisarNumeracion(u.sedeId); }
   @Roles('Administrador', 'Operador', 'Contable') @Get(':id') findOne(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.findOne(u.sedeId, id); }

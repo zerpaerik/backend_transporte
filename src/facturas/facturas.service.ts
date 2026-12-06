@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import { filtroDia } from '../common/rango-fechas';
 import { ItemDto, ServicioVRDto, CreateFacturaDto, UpdateFacturaDto, PagoDto, AbonoDto, DetraccionDto, MIME_PAGO, ComprobantePagoDto } from './facturas.dto';
 
 // Registro de comprobantes y cobranza: crear, editar, borrar, pagos, abonos, detracción y adjuntos.
@@ -81,8 +82,10 @@ export class FacturasService {
   constructor(private prisma: PrismaService) {}
   // La lista no lleva el XML ni el CDR de cada comprobante: pesan y la respuesta crecía con cada
   // emisión. Se entregan aparte al descargarlos (GET :id/xml).
-  async findAll(sedeId: string) {
-    const fs = await this.prisma.factura.findMany({ where: { sedeId }, orderBy: ORDEN_COMPROBANTES, include: FACTURA_INCLUDE, omit: { xml: true, cdr: true } });
+  // Con periodo, por fecha de emisión.
+  async findAll(sedeId: string, periodo?: { desde?: string; hasta?: string } | null) {
+    const where = { sedeId, ...(periodo ? { fecha: filtroDia(periodo) } : {}) };
+    const fs = await this.prisma.factura.findMany({ where, orderBy: ORDEN_COMPROBANTES, include: FACTURA_INCLUDE, omit: { xml: true, cdr: true } });
     return [...fs.filter((f) => !f.correlativo), ...fs.filter((f) => f.correlativo)];
   }
   async findOne(sedeId: string, id: string) {

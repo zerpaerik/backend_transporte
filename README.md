@@ -62,8 +62,8 @@ Todos bajo el prefijo `/api`. Requieren `Authorization: Bearer <token>` salvo lo
 | GET/POST/PATCH/DELETE | `/ordenes` | Mantenimiento (órdenes) | Admin, Mecánico |
 | GET/POST/PATCH/DELETE | `/repuestos` | Repuestos | Admin, Mecánico |
 | GET/POST/PATCH/DELETE | `/neumaticos` | Neumáticos por posición | Admin, Mecánico |
-| GET/POST/PATCH/DELETE | `/viajes` | Operaciones / despachos | Admin, Operador |
-| GET/POST/PATCH/DELETE | `/facturas` | Facturación SUNAT | Admin, Operador |
+| GET/POST/PATCH/DELETE | `/viajes` | Operaciones / despachos (GET acepta `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`) | Admin, Operador |
+| GET/POST/PATCH/DELETE | `/facturas` | Facturación SUNAT (GET acepta `?desde=…&hasta=…`, por fecha de emisión) | Admin, Operador |
 | GET/POST/PATCH/DELETE | `/empleados` | Planilla / sueldos | Administrador |
 | GET/POST/PATCH/DELETE | `/usuarios` | Usuarios (contraseñas hasheadas) | Administrador |
 

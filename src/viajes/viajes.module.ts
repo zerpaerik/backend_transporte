@@ -1,9 +1,10 @@
-import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
+import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsOptional, IsString, IsNotEmpty, IsNumber, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { idUnicoPorNombre } from '../common/nombres';
+import { rangoDe, filtroDia, filtroMomento } from '../common/rango-fechas';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
 
 export class CreateViajeDto {
@@ -56,10 +57,15 @@ const SIN_ADJUNTO_LEGADO = { citaArchivo: true } as const;
 export class ViajesService {
   constructor(private prisma: PrismaService, private comisiones: ComisionesService) {}
 
-  // Un conductor solo ve sus propios viajes (se relacionan por su nombre).
-  findAll(sedeId: string, soloConductor?: string) {
+  // Un conductor solo ve sus propios viajes (se relacionan por su nombre). Con periodo, cuenta la
+  // fecha del viaje o, si no se ingresó, el día en que se registró.
+  findAll(sedeId: string, soloConductor?: string, periodo?: { desde?: string; hasta?: string } | null) {
     return this.prisma.viaje.findMany({
-      where: { sedeId, ...(soloConductor ? { conductor: soloConductor } : {}) },
+      where: {
+        sedeId,
+        ...(soloConductor ? { conductor: soloConductor } : {}),
+        ...(periodo ? { OR: [{ fechaViaje: filtroDia(periodo) }, { fechaViaje: null, createdAt: filtroMomento(periodo) }] } : {}),
+      },
       orderBy: { createdAt: 'desc' },
       omit: SIN_ADJUNTO_LEGADO,
     });
@@ -123,7 +129,9 @@ export class ViajesService {
 @Controller('viajes')
 class ViajesController {
   constructor(private readonly service: ViajesService) {}
-  @Get() findAll(@CurrentUser() u: JwtUser) { return this.service.findAll(u.sedeId, u.rol === 'Conductor' ? u.nombre : undefined); }
+  @Get() findAll(@CurrentUser() u: JwtUser, @Query('desde') desde?: string, @Query('hasta') hasta?: string) {
+    return this.service.findAll(u.sedeId, u.rol === 'Conductor' ? u.nombre : undefined, rangoDe(desde, hasta));
+  }
   @Get('codigo/:codigo') byCodigo(@CurrentUser() u: JwtUser, @Param('codigo') codigo: string) { return this.service.findByCodigo(u.sedeId, codigo); }
   @Get(':id') findOne(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.findOne(u.sedeId, id); }
   @Post() create(@CurrentUser() u: JwtUser, @Body() dto: CreateViajeDto) { return this.service.create(u.sedeId, dto); }

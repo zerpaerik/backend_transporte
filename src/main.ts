@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { DateSerializerInterceptor } from './common/date-serializer.interceptor';
+import { MedicionListasInterceptor } from './common/medicion-listas.interceptor';
 import { aplicarFiltrosDeErrores } from './common/errores.filter';
 import { aplicarSeguridadHttp } from './common/http-security';
 
@@ -34,7 +35,8 @@ async function bootstrap() {
     }),
   );
 
-  app.useGlobalInterceptors(new DateSerializerInterceptor());
+  // Fechas en formato de Perú y aviso (LISTA_GRANDE) cuando una lista crece demasiado.
+  app.useGlobalInterceptors(new DateSerializerInterceptor(), new MedicionListasInterceptor());
   // Errores de Prisma traducidos (409/404) y alertas en el log de todo error del servidor.
   aplicarFiltrosDeErrores(app);
 
