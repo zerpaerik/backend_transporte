@@ -22,13 +22,14 @@ class DashboardService {
   constructor(private prisma: PrismaService) {}
 
   async resumen(sedeId: string) {
+    // Solo se calculan totales: no se leen los archivos (fotos, adjuntos, XML y CDR), que pesan.
     const [vehiculos, viajes, facturas, ordenes, empleados, conductores] = await Promise.all([
-      this.prisma.vehiculo.findMany({ where: { sedeId } }),
-      this.prisma.viaje.findMany({ where: { sedeId } }),
-      this.prisma.factura.findMany({ where: { sedeId } }),
+      this.prisma.vehiculo.findMany({ where: { sedeId }, omit: { foto: true } }),
+      this.prisma.viaje.findMany({ where: { sedeId }, omit: { citaArchivo: true } }),
+      this.prisma.factura.findMany({ where: { sedeId }, omit: { xml: true, cdr: true } }),
       this.prisma.ordenTrabajo.findMany({ where: { sedeId } }),
       this.prisma.empleado.findMany({ where: { sedeId } }),
-      this.prisma.conductor.findMany({ where: { sedeId }, include: { documentos: true } }),
+      this.prisma.conductor.findMany({ where: { sedeId }, omit: { foto: true }, include: { documentos: { omit: { archivo: true } } } }),
     ]);
 
     const operativos = vehiculos.filter((v) => v.estado === 'Operativo').length;
