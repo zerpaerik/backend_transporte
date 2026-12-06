@@ -23,6 +23,35 @@ model Sede {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Datos de la empresa: cada tabla con sedeId apunta aquí (llave foránea).
+  vehiculos          Vehiculo[]
+  conductores        Conductor[]
+  tiposOperacion     TipoOperacion[]
+  clientes           Cliente[]
+  puertos            Puerto[]
+  agenda             Agenda[]
+  peajes             Peaje[]
+  proveedores        Proveedor[]
+  comisiones         Comision[]
+  planillas          Planilla[]
+  ordenesTrabajo     OrdenTrabajo[]
+  repuestos          Repuesto[]
+  neumaticos         Neumatico[]
+  viajes             Viaje[]
+  carpetas           Carpeta[]
+  archivos           Archivo[]
+  combustible        Combustible[]
+  lugaresGuardado    LugarGuardado[]
+  facturas           Factura[]
+  emisor             EmisorConfig?
+  cuentasBancarias   CuentaBancaria[]
+  correlativos       Correlativo[]
+  guiasTransportista GuiaTransportista[]
+  empleados          Empleado[]
+  cotizaciones       Cotizacion[]
+  detraccionLotes    DetraccionLote[]
+  iaSugerencias      IaSugerencia[]
+
   @@map("sedes")
 }
 
@@ -60,6 +89,7 @@ model Vehiculo {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@unique([sedeId, placa])
   @@index([sedeId])
@@ -83,6 +113,7 @@ model Conductor {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("conductores")
@@ -121,6 +152,7 @@ model TipoOperacion {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -138,6 +170,7 @@ model Cliente {
   contacto  String   @default("")
   direccion String   @default("")
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -150,6 +183,7 @@ model Puerto {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -172,6 +206,7 @@ model Agenda {
   observacion String   @default("")
   estado      String   @default("Programado") // Programado | Confirmado | Realizado | Cancelado
   sedeId      String
+  sede        Sede     @relation(fields: [sedeId], references: [id])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -185,6 +220,7 @@ model Peaje {
   ejes      Int      @default(0)
   monto     Float    @default(0)
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -200,6 +236,7 @@ model Proveedor {
   contacto    String   @default("")
   telefono    String   @default("")
   sedeId      String
+  sede        Sede     @relation(fields: [sedeId], references: [id])
   activo      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -215,6 +252,7 @@ model Comision {
   imo       Float    @default(0)
   reefer    Float    @default(0)
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -226,6 +264,7 @@ model Comision {
 model Planilla {
   id                String              @id @default(uuid())
   sedeId            String
+  sede              Sede                @relation(fields: [sedeId], references: [id])
   conductor         String
   conductorId       String              @default("") // conductor registrado (los viajes se buscan por este id)
   semanaDesde       DateTime            @db.Date
@@ -291,6 +330,7 @@ model OrdenTrabajo {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("ordenes_trabajo")
@@ -313,6 +353,7 @@ model Repuesto {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("repuestos")
@@ -333,6 +374,7 @@ model Neumatico {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("neumaticos")
@@ -401,6 +443,7 @@ model Viaje {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@index([sedeId, conductorId])
@@ -411,6 +454,7 @@ model Viaje {
 model Carpeta {
   id        String    @id @default(uuid())
   sedeId    String
+  sede      Sede      @relation(fields: [sedeId], references: [id])
   nombre    String
   parentId  String? // null = carpeta raíz
   parent    Carpeta?  @relation("CarpetaHijos", fields: [parentId], references: [id], onDelete: Cascade)
@@ -427,6 +471,7 @@ model Carpeta {
 model Archivo {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   carpetaId String
   carpeta   Carpeta  @relation(fields: [carpetaId], references: [id], onDelete: Cascade)
   nombre    String
@@ -455,6 +500,7 @@ model Combustible {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("combustible")
@@ -477,6 +523,7 @@ model LugarGuardado {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -486,20 +533,20 @@ model LugarGuardado {
 }
 
 model Factura {
-  id          String   @id @default(uuid())
-  serie       String
-  tipo        String // Factura | Boleta | N. Crédito
-  cliente     String
-  ruc         String   @default("-")
-  direccion   String   @default("")
-  fecha       DateTime @db.Date
-  viaje       String   @default("-")
+  id            String   @id @default(uuid())
+  serie         String
+  tipo          String // Factura | Boleta | N. Crédito
+  cliente       String
+  ruc           String   @default("-")
+  direccion     String   @default("")
+  fecha         DateTime @db.Date
+  viaje         String   @default("-")
   // Códigos de los viajes de Operaciones que incluye este comprobante (p. ej. OP-0012). Al emitirse,
   // el número del comprobante se anota solo en el campo "factura" de cada uno de esos viajes.
   viajesCodigos String[] @default([])
-  monto       Float    @default(0)
-  igv         Float    @default(0)
-  estadoSunat String   @default("Emitida") // Emitida | Aceptada | Pagada | Anulada
+  monto         Float    @default(0)
+  igv           Float    @default(0)
+  estadoSunat   String   @default("Emitida") // Emitida | Aceptada | Pagada | Anulada
 
   // --- Facturación electrónica (MiFact / SUNAT) — aditivo, no rompe lo anterior ---
   tipoDocCodigo         String                   @default("01") // 01 factura · 03 boleta · 07 NC · 08 ND
@@ -574,6 +621,7 @@ model Factura {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("facturas")
@@ -639,6 +687,7 @@ model FacturaServicioVR {
 model EmisorConfig {
   id                     String   @id @default(uuid())
   sedeId                 String   @unique
+  sede                   Sede     @relation(fields: [sedeId], references: [id])
   ruc                    String   @default("")
   razonSocial            String   @default("")
   nombreComercial        String   @default("")
@@ -677,6 +726,7 @@ model EmisorConfig {
 model CuentaBancaria {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   banco     String   @default("")
   moneda    String   @default("Soles") // Soles | Dólares
   numero    String   @default("")
@@ -696,6 +746,7 @@ model CuentaBancaria {
 model Correlativo {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   tipoDoc   String // 01 · 03 · 07 · 08
   serie     String
   siguiente Int      @default(1) // próximo correlativo a emitir
@@ -710,6 +761,7 @@ model Correlativo {
 model GuiaTransportista {
   id                String    @id @default(uuid())
   sedeId            String
+  sede              Sede      @relation(fields: [sedeId], references: [id])
   viajeId           String
   serie             String    @default("")
   correlativo       String    @default("")
@@ -771,6 +823,7 @@ model Empleado {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("empleados")
@@ -781,6 +834,7 @@ model Empleado {
 model Cotizacion {
   id               String           @id @default(uuid())
   sedeId           String
+  sede             Sede             @relation(fields: [sedeId], references: [id])
   numero           Int
   codigo           String // COT-0854
   fecha            DateTime
@@ -856,6 +910,7 @@ model FacturaAbono {
 model DetraccionLote {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   numero    String // AAAA + correlativo de 2 dígitos (p. ej. 202623)
   total     Float    @default(0) // soles
   cantidad  Int      @default(0)
@@ -873,6 +928,7 @@ model DetraccionLote {
 model IaSugerencia {
   id               String    @id @default(uuid())
   sedeId           String
+  sede             Sede      @relation(fields: [sedeId], references: [id])
   usuarioId        String
   tipo             String // comprobante_pago | vencimiento_documento
   entidadId        String    @default("") // factura, conductor o vehículo donde se usó

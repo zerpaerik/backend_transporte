@@ -123,6 +123,12 @@ ni paga sola, y si la IA falla o no está configurada las pantallas funcionan a 
   (meta del piloto: menos de 1 de cada 10).
 - Los fallos quedan en los logs como `[ALERTA] IA_ERROR`.
 
+## Mantenimiento
+
+- `npm run revisar-sedes`: lista las filas cuyo `sedeId` no corresponde a una empresa (las llaves
+  hacia `sedes` se crearon `NOT VALID` para no frenar el despliegue). Con `-- --validar` valida la
+  llave de cada tabla que ya está limpia.
+
 ## Estructura
 
 ```

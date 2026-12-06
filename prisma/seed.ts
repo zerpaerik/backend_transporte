@@ -206,6 +206,23 @@ async function main() {
   await prisma.viaje.deleteMany();
   await prisma.factura.deleteMany();
   await prisma.empleado.deleteMany();
+  // Resto de los datos de cada empresa: todas las tablas con sedeId tienen llave foránea a sedes,
+  // así que deben vaciarse antes de borrar las sedes.
+  await prisma.agenda.deleteMany();
+  await prisma.peaje.deleteMany();
+  await prisma.proveedor.deleteMany();
+  await prisma.planilla.deleteMany();
+  await prisma.archivo.deleteMany();
+  await prisma.carpeta.deleteMany();
+  await prisma.combustible.deleteMany();
+  await prisma.lugarGuardado.deleteMany();
+  await prisma.emisorConfig.deleteMany();
+  await prisma.cuentaBancaria.deleteMany();
+  await prisma.correlativo.deleteMany();
+  await prisma.guiaTransportista.deleteMany();
+  await prisma.cotizacion.deleteMany();
+  await prisma.detraccionLote.deleteMany();
+  await prisma.iaSugerencia.deleteMany();
   await prisma.usuario.deleteMany();
   await prisma.sede.deleteMany();
 
