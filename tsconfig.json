@@ -20,5 +20,5 @@
     "esModuleInterop": true,
     "resolveJsonModule": true
   },
-  "exclude": ["node_modules", "dist", ".test-dist", "test"]
+  "exclude": ["node_modules", "dist", ".test-dist", "test", "prisma.config.ts"]
 }
