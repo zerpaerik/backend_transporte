@@ -1,5 +1,5 @@
 /**
- * Proveedor de IA para leer documentos (piloto). Todo el sistema habla con la IA a través de
+ * Proveedor de IA para leer documentos o textos. Todo el sistema habla con la IA a través de
  * ProveedorIa: para cambiar de proveedor se escribe otra clase con la misma interfaz, sin tocar
  * pantallas ni reglas. Esta implementación usa la API Interactions de Gemini (REST, sin SDK):
  *   POST https://generativelanguage.googleapis.com/v1beta/interactions
@@ -12,7 +12,8 @@
 export interface PedidoLectura {
   instrucciones: string; // qué leer y cómo (va como instrucción del sistema)
   esquema: Record<string, unknown>; // JSON Schema de la respuesta
-  archivo: { mime: string; base64: string };
+  archivo?: { mime: string; base64: string }; // documento a leer
+  texto?: string; // o un texto a leer (p. ej. el mensaje de un rechazo de SUNAT); va marcado como dato
 }
 
 export interface ResultadoLectura {
@@ -50,14 +51,17 @@ export class GeminiProveedor implements ProveedorIa {
     private readonly timeoutMs = 45_000,
   ) {}
 
-  async leer({ instrucciones, esquema, archivo }: PedidoLectura): Promise<ResultadoLectura> {
+  async leer({ instrucciones, esquema, archivo, texto: datos }: PedidoLectura): Promise<ResultadoLectura> {
+    if (!archivo && !datos) throw new ErrorIa('No hay nada que leer.', 'rechazo');
     const cuerpo = {
       model: this.modelo,
       store: false, // que Google no guarde la conversación
       system_instruction: instrucciones,
       input: [
-        { type: 'text', text: 'Lee el documento adjunto y devuelve los campos del esquema.' },
-        { type: archivo.mime === 'application/pdf' ? 'document' : 'image', mime_type: archivo.mime, data: archivo.base64 },
+        archivo
+          ? { type: 'text', text: 'Lee el documento adjunto y devuelve los campos del esquema.' }
+          : { type: 'text', text: `Lee los datos entre <datos> y </datos> y devuelve los campos del esquema.\n<datos>\n${datos}\n</datos>` },
+        ...(archivo ? [{ type: archivo.mime === 'application/pdf' ? 'document' : 'image', mime_type: archivo.mime, data: archivo.base64 }] : []),
       ],
       response_format: { type: 'text', mime_type: 'application/json', schema: esquema },
       generation_config: { thinking_level: 'low', max_output_tokens: 4096 },

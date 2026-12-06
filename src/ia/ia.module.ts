@@ -5,9 +5,14 @@ import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { alerta } from '../common/alertas';
 import { crearProveedorIa, ErrorIa, type ProveedorIa } from './gemini.proveedor';
 import { DOCUMENTOS_IA, TIPOS_DOCUMENTO_IA, type CamposIa, type TipoDocumentoIa } from './documentos';
+import {
+  INSTRUCCIONES_RECHAZO, ROLES_RECHAZO, TIPO_RECHAZO, claveRechazo, esquemaRechazo, normalizarExplicacion,
+  rechazoDe, resumenFactura, resumenGuia, textoRechazo, type DocumentoRechazo, type ExplicacionRechazo,
+} from './rechazos';
+import { NOTAS_GRE } from '../guias/notas-gre';
 
-// Lectura de documentos con IA (piloto): la IA propone campos para un formulario y la persona los
-// revisa y guarda. Si la IA no está configurada o falla, la pantalla sigue funcionando a mano.
+// IA en los formularios: lee documentos y propone campos que la persona revisa y guarda, y explica
+// rechazos de SUNAT o MiFact. Si la IA no está configurada o falla, todo sigue funcionando a mano.
 
 export const PROVEEDOR_IA = 'PROVEEDOR_IA';
 const MIMES_IA = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -19,6 +24,11 @@ class LeerDocumentoDto {
   @IsIn(MIMES_IA, { message: 'La IA lee archivos PDF, JPG, PNG o WEBP.' }) mime: string;
   @IsString() @IsNotEmpty() base64: string;
   @IsString() @IsOptional() @MaxLength(64) entidadId?: string; // factura, conductor o vehículo
+}
+
+class ExplicarRechazoDto {
+  @IsIn(['factura', 'guia']) documento: DocumentoRechazo;
+  @IsString() @IsNotEmpty() @MaxLength(64) id: string; // el texto del rechazo se toma de la base, no del navegador
 }
 
 class ResultadoDto {
@@ -55,6 +65,33 @@ const AVISOS: Record<string, string> = {
   otro: 'La IA no está disponible en este momento. Completa los datos a mano.',
   vacio: 'La IA no encontró datos legibles en el documento. Complétalos a mano.',
 };
+
+const AVISOS_RECHAZO: Record<string, string> = {
+  apagada: 'La explicación con IA no está configurada. Revisa el mensaje de SUNAT o MiFact.',
+  cuota: 'La IA alcanzó su límite de uso por ahora. Inténtalo más tarde o revisa el mensaje con el contador.',
+  otro: 'La IA no está disponible en este momento. Revisa el mensaje de SUNAT o MiFact.',
+  vacio: 'La IA no pudo explicar este mensaje. Revísalo con el contador.',
+};
+
+// Tipos que se miden: los documentos que lee la IA y las explicaciones de rechazos.
+const TIPOS_IA = [...TIPOS_DOCUMENTO_IA, TIPO_RECHAZO];
+
+// Solo lo necesario para explicar un rechazo (sin XML, CDR ni archivos).
+const SELECT_FACTURA = {
+  id: true, tipo: true, serie: true, tipoDocCodigo: true, fecha: true, ruc: true, direccion: true, moneda: true,
+  tipoCambio: true, gravado: true, igv: true, total: true, formaPago: true, fechaVencimiento: true,
+  sujetoDetraccion: true, porcDetraccion: true, codDetraccion: true, ctaDetraccion: true, montoDetraccion: true,
+  valorReferencial: true, ubigeoOrigen: true, ubigeoDestino: true, origen: true, destino: true, detalleViaje: true,
+  guia: true, guiaTransportista: true, docRefSerie: true, docRefCorrelativo: true, codTipNc: true,
+  estadoDocumento: true, sunatDescripcion: true, sunatResponsecode: true, _count: { select: { items: true } },
+} as const;
+const SELECT_GUIA = {
+  id: true, serie: true, tipoGur: true, fechaEmision: true, fechaTraslado: true, partidaDir: true, partidaUbigeo: true,
+  llegadaDir: true, llegadaUbigeo: true, remitenteRuc: true, remitenteRazon: true, destinatarioRuc: true,
+  destinatarioRazon: true, conductorNombre: true, conductorDni: true, conductorLicencia: true, placaTracto: true,
+  tucTracto: true, placaCarreta: true, tucCarreta: true, pesoBruto: true, unidad: true, docRefTipo: true,
+  docRefNumero: true, pagadorFlete: true, terceroRuc: true, itemsJson: true, estadoDocumento: true, sunatDescripcion: true,
+} as const;
 
 @Injectable()
 export class IaService {
@@ -107,6 +144,57 @@ export class IaService {
     return { id: registro.id, campos, aviso: Object.keys(campos).length ? '' : AVISOS.vacio };
   }
 
+  /**
+   * Explica en lenguaje sencillo el rechazo u observación de un comprobante o guía y qué dato corregir.
+   * La misma explicación se reutiliza mientras el mensaje no cambie (no gasta cuota de nuevo). Lo que
+   * la persona responda a "¿Te sirvió?" se registra como aceptada (sí) o descartada (no).
+   */
+  async explicarRechazo(u: JwtUser, dto: ExplicarRechazoDto, ahora = Date.now()): Promise<{ id: string; explicacion: ExplicacionRechazo | null; aviso: string }> {
+    if (!ROLES_RECHAZO.includes(u.rol)) throw new ForbiddenException('No tienes permisos para este módulo.');
+    const doc = dto.documento === 'factura'
+      ? await this.prisma.factura.findFirst({ where: { id: dto.id, sedeId: u.sedeId }, select: SELECT_FACTURA })
+      : await this.prisma.guiaTransportista.findFirst({ where: { id: dto.id, sedeId: u.sedeId }, select: SELECT_GUIA });
+    if (!doc) throw new NotFoundException(dto.documento === 'factura' ? 'Comprobante no encontrado' : 'Guía no encontrada');
+    const rechazo = rechazoDe(doc, dto.documento === 'guia' ? NOTAS_GRE : []);
+    if (!rechazo) throw new BadRequestException('Este documento no tiene un rechazo ni observaciones de SUNAT o MiFact que explicar.');
+    if (!this.proveedor) return { id: '', explicacion: null, aviso: AVISOS_RECHAZO.apagada };
+
+    const clave = claveRechazo(rechazo);
+    const previa = await this.prisma.iaSugerencia.findFirst({
+      where: { sedeId: u.sedeId, tipo: TIPO_RECHAZO, entidadId: doc.id }, orderBy: { createdAt: 'desc' },
+    });
+    const guardada = previa?.propuesta as (ExplicacionRechazo & { clave?: string }) | null | undefined;
+    if (previa && guardada?.clave === clave) {
+      const { resumen, causa, campo, pasos } = guardada;
+      return { id: previa.id, explicacion: { resumen, causa, campo, pasos }, aviso: '' };
+    }
+    this.controlarUso(u.id, ahora);
+
+    const inicio = Date.now();
+    let datos: Record<string, unknown>;
+    let modelo: string;
+    try {
+      const resumen = dto.documento === 'factura' ? resumenFactura(doc, hoyPeru()) : resumenGuia(doc, hoyPeru());
+      ({ datos, modelo } = await this.proveedor.leer({
+        instrucciones: INSTRUCCIONES_RECHAZO, esquema: esquemaRechazo(dto.documento), texto: textoRechazo(dto.documento, rechazo, resumen),
+      }));
+    } catch (e) {
+      const err = e instanceof ErrorIa ? e : new ErrorIa((e as Error)?.message || 'Error inesperado de la IA.', 'servicio');
+      alerta('IA_ERROR', err.message, { motivo: err.motivo, status: err.status || undefined, tipo: TIPO_RECHAZO, sede: u.sedeCodigo });
+      return { id: '', explicacion: null, aviso: AVISOS_RECHAZO[err.motivo] ?? AVISOS_RECHAZO.otro };
+    }
+
+    const explicacion = normalizarExplicacion(datos, dto.documento);
+    if (!explicacion.resumen) return { id: '', explicacion: null, aviso: AVISOS_RECHAZO.vacio };
+    const registro = await this.prisma.iaSugerencia.create({
+      data: {
+        sedeId: u.sedeId, usuarioId: u.id, tipo: TIPO_RECHAZO, entidadId: doc.id,
+        proveedor: this.proveedor.nombre, modelo, propuesta: { ...explicacion, clave }, duracionMs: Date.now() - inicio,
+      },
+    });
+    return { id: registro.id, explicacion, aviso: '' };
+  }
+
   /** Lo que la persona hizo con la propuesta: cuántos campos llenados por la IA terminó cambiando. */
   async registrarResultado(u: JwtUser, id: string, dto: ResultadoDto) {
     const s = await this.prisma.iaSugerencia.findFirst({ where: { id, sedeId: u.sedeId } });
@@ -130,7 +218,7 @@ export class IaService {
       where: { sedeId, createdAt: { gte: desde } },
       select: { tipo: true, estado: true, camposAplicados: true, camposCorregidos: true },
     });
-    const porTipo = TIPOS_DOCUMENTO_IA.map((tipo) => {
+    const porTipo = TIPOS_IA.map((tipo) => {
       const xs = filas.filter((f) => f.tipo === tipo);
       const aceptadas = xs.filter((f) => f.estado === 'aceptada');
       const aplicados = aceptadas.reduce((s, f) => s + f.camposAplicados, 0);
@@ -154,6 +242,7 @@ class IaController {
   constructor(private readonly service: IaService) {}
   @Get('estado') estado() { return this.service.estado(); }
   @Post('leer-documento') leer(@CurrentUser() u: JwtUser, @Body() dto: LeerDocumentoDto) { return this.service.leer(u, dto); }
+  @Post('explicar-rechazo') explicarRechazo(@CurrentUser() u: JwtUser, @Body() dto: ExplicarRechazoDto) { return this.service.explicarRechazo(u, dto); }
   @Patch('sugerencias/:id') resultado(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: ResultadoDto) { return this.service.registrarResultado(u, id, dto); }
   @Roles('Administrador') @Get('metricas') metricas(@CurrentUser() u: JwtUser, @Query('dias') dias?: string) {
     const n = Math.min(365, Math.max(1, parseInt(dias || '14', 10) || 14));

@@ -10,6 +10,7 @@ import { GreClient } from '../facturacion-electronica/gre.client';
 import { GreMapper, type GreInput } from '../facturacion-electronica/gre.mapper';
 import { MifactConfigService } from '../facturacion-electronica/mifact-config.service';
 import { CorrelativosService } from '../facturacion-electronica/correlativos.service';
+import { NOTA_GRE_ENVIANDO, NOTA_GRE_SIN_CONFIRMAR } from './notas-gre';
 
 class GreItemDto {
   @IsString() descripcion: string;
@@ -247,14 +248,14 @@ class GuiasService {
       input = this.armarInput(c, dto, serie, correlativo);
       // La guía se registra ANTES de enviarla: si la respuesta se pierde, queda en la lista como
       // pendiente (con su número) y se puede consultar su estado en vez de emitir otra.
-      const data = { ...this.toData(sedeId, viajeId, input), estadoDocumento: '', sunatDescripcion: 'Enviando a MiFact…' };
+      const data = { ...this.toData(sedeId, viajeId, input), estadoDocumento: '', sunatDescripcion: NOTA_GRE_ENVIANDO };
       guiaId = guiaId ? (await this.prisma.guiaTransportista.update({ where: { id: guiaId }, data })).id : (await this.prisma.guiaTransportista.create({ data })).id;
       try {
         resp = await this.gre.sendGuia(c.emisor, this.mapper.sendGuia(input, emisor));
       } catch (err: any) {
         const st = await this.gre.getEstatusGuia(c.emisor, this.mapper.getEstatus(this.clave(input), emisor)).catch(() => null);
         if (st?.estado_documento) { resp = st; break; }
-        await this.prisma.guiaTransportista.update({ where: { id: guiaId }, data: { sunatDescripcion: 'Sin confirmar: no llegó la respuesta de MiFact. Consulta su estado.' } });
+        await this.prisma.guiaTransportista.update({ where: { id: guiaId }, data: { sunatDescripcion: NOTA_GRE_SIN_CONFIRMAR } });
         throw new ServiceUnavailableException(
           `${err?.message || 'No se pudo contactar a MiFact.'} No se pudo confirmar si la guía ${serie}-${correlativo} llegó a MiFact: ` +
           'espera unos minutos y consulta su estado en la lista antes de volver a emitir.',

@@ -5,6 +5,8 @@ import { NestFactory } from '@nestjs/core';
 import { capturarLogs } from './utils';
 import { GeminiProveedor, ErrorIa, crearProveedorIa, textoDeSalida, MODELO_GEMINI_POR_DEFECTO, type ProveedorIa } from '../src/ia/gemini.proveedor';
 import { DOCUMENTOS_IA, fechaValida, rucValido, contenedorValido, tamanioContenedor, horaValida, guiaValida, placaValida, galonesDe } from '../src/ia/documentos';
+import { rechazoDe, esquemaRechazo, CAMPOS_RECHAZO } from '../src/ia/rechazos';
+import { NOTA_GRE_ENVIANDO, NOTAS_GRE } from '../src/guias/notas-gre';
 import { IaService, IaModule, mismoValor, MAX_LECTURAS_POR_HORA, MAX_BYTES_IA } from '../src/ia/ia.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import type { JwtUser } from '../src/common/decorators';
@@ -86,6 +88,21 @@ describe('Proveedor Gemini (API Interactions)', () => {
   it('tiempo de espera agotado → error de servicio', async () => {
     const lento = ((_u: string, init: any) => new Promise((_ok, mal) => init.signal.addEventListener('abort', () => mal(Object.assign(new Error('abort'), { name: 'AbortError' }))))) as unknown as typeof fetch;
     await assert.rejects(new GeminiProveedor('K', 'm', lento, 20).leer(PEDIDO), (e: any) => e.motivo === 'servicio' && /a tiempo/.test(e.message));
+  });
+
+  it('sin archivo envía el texto marcado como dato (explicación de rechazos)', async () => {
+    const { f, pedidos } = fetchSimulado([{ body: interaccion('{"resumen": "x"}') }]);
+    await new GeminiProveedor('K', 'm', f).leer({ instrucciones: 'Explica', esquema: { type: 'object' }, texto: 'Código: 3352\nMensaje: ubigeo' });
+    const input = JSON.parse(pedidos[0].init.body).input;
+    assert.equal(input.length, 1, 'sin parte de archivo');
+    assert.equal(input[0].type, 'text');
+    assert.match(input[0].text, /<datos>\nCódigo: 3352\nMensaje: ubigeo\n<\/datos>/);
+  });
+
+  it('sin archivo ni texto no llama a Gemini', async () => {
+    const { f, pedidos } = fetchSimulado([]);
+    await assert.rejects(new GeminiProveedor('K', 'm', f).leer({ instrucciones: 'x', esquema: {} }), (e: any) => e instanceof ErrorIa && e.motivo === 'rechazo');
+    assert.equal(pedidos.length, 0);
   });
 
   it('se activa solo con IA_PROVEEDOR=gemini y una llave', () => {
@@ -252,24 +269,47 @@ describe('Lecturas de la fase 5: detracción, cita o guía y voucher de combusti
   });
 });
 
+describe('Qué cuenta como rechazo para explicar', () => {
+  it('104 rechazado, 103 observado o error de MiFact sin estado; no lo aceptado ni las notas del sistema', () => {
+    assert.equal(rechazoDe({ estadoDocumento: '104', sunatDescripcion: ' El RUC  no existe ', sunatResponsecode: '2017' })?.mensaje, 'El RUC no existe');
+    assert.equal(rechazoDe({ estadoDocumento: '103', sunatDescripcion: 'Observación 4252' })?.estado, 'observado');
+    assert.equal(rechazoDe({ estadoDocumento: '', sunatDescripcion: 'TXT_DMCL_FISC_PRTD es obligatorio' })?.estado, 'no_aceptado');
+    assert.equal(rechazoDe({ estadoDocumento: '102', sunatDescripcion: 'La Factura ha sido aceptada' }), null);
+    assert.equal(rechazoDe({ estadoDocumento: '104', sunatDescripcion: '' }), null);
+    assert.equal(rechazoDe({ estadoDocumento: '', sunatDescripcion: NOTA_GRE_ENVIANDO }, NOTAS_GRE), null);
+  });
+
+  it('el esquema de la explicación exige todos los campos y limita el dato a corregir a la lista', () => {
+    for (const doc of ['factura', 'guia'] as const) {
+      const e = esquemaRechazo(doc) as any;
+      assert.deepEqual([...e.required].sort(), Object.keys(e.properties).sort());
+      assert.deepEqual(e.properties.campo.enum, CAMPOS_RECHAZO[doc]);
+      assert.equal(CAMPOS_RECHAZO[doc].slice(-1)[0], 'Otro');
+    }
+  });
+});
+
 describe('Servicio de IA: permisos, límites y medición', () => {
   const usuario = (rol: string, id = 'u1') => ({ id, rol, sedeId: 's1', sedeCodigo: 'mgr' }) as JwtUser;
   const DOC = { tipo: 'comprobante_pago' as const, mime: 'image/png', base64: 'iVBORw0KGgo=', entidadId: 'f1' };
-  function servicio(proveedor: ProveedorIa | null, filas: any[] = []) {
+  function servicio(proveedor: ProveedorIa | null, filas: any[] = [], docs: { facturas?: any[]; guias?: any[] } = {}) {
     const creados: any[] = [], actualizados: any[] = [];
     const prisma = {
       iaSugerencia: {
         create: async ({ data }: any) => { creados.push(data); const fila = { id: `ia${creados.length}`, estado: 'propuesta', camposAplicados: 0, camposCorregidos: null, ...data }; filas.push(fila); return fila; },
-        findFirst: async ({ where }: any) => filas.find((f) => f.id === where.id && f.sedeId === where.sedeId) ?? null,
+        // Coincide en todos los campos del where; con varios, el último creado (orderBy createdAt desc).
+        findFirst: async ({ where }: any) => filas.filter((x) => Object.entries(where).every(([k, v]) => x[k] === v)).slice(-1)[0] ?? null,
         update: async ({ where, data }: any) => { actualizados.push(data); Object.assign(filas.find((f) => f.id === where.id), data); },
         findMany: async () => filas,
       },
+      factura: { findFirst: async ({ where }: any) => (docs.facturas ?? []).find((x) => x.id === where.id && x.sedeId === where.sedeId) ?? null },
+      guiaTransportista: { findFirst: async ({ where }: any) => (docs.guias ?? []).find((x) => x.id === where.id && x.sedeId === where.sedeId) ?? null },
     };
     return { svc: new IaService(prisma as unknown as PrismaService, proveedor), creados, actualizados };
   }
-  const proveedorFijo = (datos: Record<string, unknown> | Error): ProveedorIa & { llamadas: number } => ({
-    nombre: 'gemini', modelo: 'gemini-4-hydrogen', llamadas: 0,
-    async leer() { this.llamadas++; if (datos instanceof Error) throw datos; return { datos, modelo: 'gemini-4-hydrogen' }; },
+  const proveedorFijo = (datos: Record<string, unknown> | Error): ProveedorIa & { llamadas: number; ultimo: any } => ({
+    nombre: 'gemini', modelo: 'gemini-4-hydrogen', llamadas: 0, ultimo: null,
+    async leer(pedido) { this.llamadas++; this.ultimo = pedido; if (datos instanceof Error) throw datos; return { datos, modelo: 'gemini-4-hydrogen' }; },
   });
 
   it('apagada: lo dice y no llama a nadie', async () => {
@@ -373,6 +413,111 @@ describe('Servicio de IA: permisos, límites y medición', () => {
     assert.equal(mismoValor('2026-12-04', '2026-12-05'), false);
     assert.equal(mismoValor(10, 10.01), false);
     assert.equal(mismoValor('x', undefined), false);
+  });
+
+  // ── Explicación de rechazos (caso 6) ──
+  const FACTURA = {
+    id: 'f9', sedeId: 's1', tipo: 'Factura', serie: 'F001', tipoDocCodigo: '01', fecha: new Date('2026-12-03T00:00:00Z'),
+    ruc: '20100047218', cliente: 'CLIENTE RESERVADO S.A.C.', direccion: 'AV. LOS PINOS 123', moneda: 'PEN', tipoCambio: 0,
+    gravado: 1000, igv: 180, total: 1180, formaPago: 'Credito', fechaVencimiento: null, sujetoDetraccion: true, porcDetraccion: 4,
+    codDetraccion: '027', ctaDetraccion: '', montoDetraccion: 47, valorReferencial: 0, ubigeoOrigen: '07010', ubigeoDestino: '150101',
+    origen: 'CALLAO', destino: '', detalleViaje: '', guia: 'T001-1', guiaTransportista: '', docRefSerie: '', docRefCorrelativo: '',
+    codTipNc: '', estadoDocumento: '104', sunatResponsecode: '3352', _count: { items: 2 },
+    sunatDescripcion: 'El dato ingresado como ubigeo de partida no cumple con el formato establecido',
+  };
+  const EXPLICACION = {
+    resumen: 'SUNAT rechazó la factura porque el ubigeo de origen está incompleto.', causa: 'El ubigeo tiene 5 dígitos.',
+    campo: 'Valor referencial y ubigeos', pasos: ['Abre Editar', 'Corrige el ubigeo de origen (6 dígitos)', 'Vuelve a emitir', 'Sobra'],
+  };
+  const PIDE = { documento: 'factura' as const, id: 'f9' };
+
+  it('explicar rechazo: solo quienes corrigen y emiten (Administrador y Operador)', async () => {
+    const { svc } = servicio(proveedorFijo(EXPLICACION), [], { facturas: [FACTURA] });
+    for (const rol of ['Contable', 'Mecánico', 'Conductor']) await assert.rejects(svc.explicarRechazo(usuario(rol), PIDE), (e: any) => e.getStatus() === 403, rol);
+  });
+
+  it('explicar rechazo: documento de otra empresa no se encuentra; sin rechazo, no hay nada que explicar', async () => {
+    const aceptada = { ...FACTURA, id: 'f10', estadoDocumento: '102', sunatDescripcion: 'La Factura ha sido aceptada' };
+    const { svc } = servicio(proveedorFijo(EXPLICACION), [], { facturas: [FACTURA, aceptada], guias: [{ id: 'g1', sedeId: 's1', estadoDocumento: '', sunatDescripcion: NOTA_GRE_ENVIANDO }] });
+    await assert.rejects(svc.explicarRechazo({ ...usuario('Operador'), sedeId: 's2' }, PIDE), (e: any) => e.getStatus() === 404);
+    await assert.rejects(svc.explicarRechazo(usuario('Operador'), { documento: 'factura', id: 'f10' }), (e: any) => e.getStatus() === 400);
+    await assert.rejects(svc.explicarRechazo(usuario('Operador'), { documento: 'guia', id: 'g1' }), (e: any) => e.getStatus() === 400);
+  });
+
+  it('explicar rechazo: apagada, lo dice sin llamar a nadie', async () => {
+    const { svc, creados } = servicio(null, [], { facturas: [FACTURA] });
+    const r = await svc.explicarRechazo(usuario('Operador'), PIDE);
+    assert.equal(r.explicacion, null);
+    assert.match(r.aviso, /no está configurada/);
+    assert.equal(creados.length, 0);
+  });
+
+  it('explicar rechazo: envía el mensaje y un resumen sin datos del cliente; limpia y guarda la explicación', async () => {
+    const p = proveedorFijo({ ...EXPLICACION, campo: 'Campo inventado' });
+    const { svc, creados } = servicio(p, [], { facturas: [FACTURA] });
+    const r = await svc.explicarRechazo(usuario('Operador'), PIDE);
+    assert.deepEqual(r.explicacion, { ...EXPLICACION, campo: 'Otro', pasos: EXPLICACION.pasos.slice(0, 3) });
+    assert.equal(r.aviso, '');
+    const texto: string = p.ultimo.texto;
+    assert.equal(p.ultimo.archivo, undefined);
+    for (const dato of ['Estado: rechazado por SUNAT', 'Código: 3352', FACTURA.sunatDescripcion, 'ubigeo de origen con un formato distinto a 6 dígitos', 'vencimiento NO indicado', 'cuenta NO indicada', 'RUC de 11 dígitos']) {
+      assert.ok(texto.includes(dato), `falta: ${dato}`);
+    }
+    for (const privado of [FACTURA.ruc, FACTURA.cliente, FACTURA.direccion, 'CALLAO']) assert.equal(texto.includes(privado), false, `no debe ir: ${privado}`);
+    assert.equal(creados[0].tipo, 'rechazo_sunat');
+    assert.equal(creados[0].entidadId, 'f9');
+    assert.ok(creados[0].propuesta.clave, 'guarda la clave del mensaje');
+  });
+
+  it('explicar rechazo: el mismo mensaje se explica una sola vez; si cambia, se explica de nuevo', async () => {
+    const filas: any[] = [];
+    const factura = { ...FACTURA };
+    const p = proveedorFijo(EXPLICACION);
+    const { svc } = servicio(p, filas, { facturas: [factura] });
+    const a = await svc.explicarRechazo(usuario('Operador'), PIDE);
+    const b = await svc.explicarRechazo(usuario('Administrador', 'u2'), PIDE);
+    assert.equal(p.llamadas, 1);
+    assert.equal(b.id, a.id);
+    assert.deepEqual(b.explicacion, a.explicacion, 'sin la clave interna');
+    factura.sunatDescripcion = 'El RUC del adquiriente no existe';
+    const c = await svc.explicarRechazo(usuario('Operador'), PIDE);
+    assert.equal(p.llamadas, 2);
+    assert.notEqual(c.id, a.id);
+  });
+
+  it('explicar rechazo: guía rechazada, con su resumen', async () => {
+    const guia = {
+      id: 'g2', sedeId: 's1', serie: 'V001', tipoGur: '31', fechaEmision: new Date('2026-12-05T00:00:00Z'), fechaTraslado: null,
+      partidaDir: 'MUELLE 5', partidaUbigeo: '070101', llegadaDir: '', llegadaUbigeo: '', remitenteRuc: '20100047218', remitenteRazon: 'REMITENTE SAC',
+      destinatarioRuc: '', destinatarioRazon: '', conductorNombre: 'JUAN PEREZ', conductorDni: '4567', conductorLicencia: 'Q123', placaTracto: 'ABC-123',
+      tucTracto: '', placaCarreta: '', tucCarreta: '', pesoBruto: 0, unidad: 'KGM', docRefTipo: '09', docRefNumero: '', pagadorFlete: 'remitente',
+      terceroRuc: '', itemsJson: '[]', estadoDocumento: '104', sunatDescripcion: 'Debe consignar el punto de llegada',
+    };
+    const p = proveedorFijo({ ...EXPLICACION, campo: 'Punto de llegada' });
+    const { svc } = servicio(p, [], { guias: [guia] });
+    const r = await svc.explicarRechazo(usuario('Operador'), { documento: 'guia', id: 'g2' });
+    assert.equal(r.explicacion?.campo, 'Punto de llegada');
+    const texto: string = p.ultimo.texto;
+    for (const dato of ['guía de remisión electrónica del transportista', 'Punto de llegada: dirección vacía, ubigeo vacío', 'documento con un formato distinto a DNI de 8 dígitos', 'Peso bruto: NO indicado']) {
+      assert.ok(texto.includes(dato), `falta: ${dato}`);
+    }
+    for (const privado of ['MUELLE 5', 'REMITENTE SAC', 'JUAN PEREZ', 'ABC-123', '4567']) assert.equal(texto.includes(privado), false, `no debe ir: ${privado}`);
+  });
+
+  it('explicar rechazo: si la IA falla, avisa, deja la alerta y no guarda nada', async () => {
+    const { svc, creados } = servicio(proveedorFijo(new ErrorIa('Gemini no está disponible (HTTP 503).', 'servicio', 503)), [], { facturas: [FACTURA] });
+    const r = await svc.explicarRechazo(usuario('Operador'), PIDE);
+    assert.equal(r.explicacion, null);
+    assert.match(r.aviso, /no está disponible/);
+    assert.equal(creados.length, 0);
+    assert.match(ultimaAlerta(), /^\[ALERTA\] IA_ERROR · Gemini no está disponible \(HTTP 503\)\. · motivo="servicio" · status=503 · tipo="rechazo_sunat"/);
+  });
+
+  it('las métricas incluyen las lecturas nuevas y las explicaciones de rechazos', async () => {
+    const { svc } = servicio(null, [{ tipo: 'rechazo_sunat', estado: 'aceptada', camposAplicados: 0, camposCorregidos: 0 }]);
+    const m = await svc.metricas('s1');
+    assert.deepEqual(m.porTipo.map((t) => t.tipo), ['comprobante_pago', 'vencimiento_documento', 'constancia_detraccion', 'cita_guia', 'voucher_combustible', 'rechazo_sunat']);
+    assert.equal(m.porTipo.slice(-1)[0].aceptadas, 1);
   });
 });
 
