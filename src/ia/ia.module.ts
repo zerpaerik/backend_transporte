@@ -9,10 +9,15 @@ import {
   INSTRUCCIONES_RECHAZO, ROLES_RECHAZO, TIPO_RECHAZO, claveRechazo, esquemaRechazo, normalizarExplicacion,
   rechazoDe, resumenFactura, resumenGuia, textoRechazo, type DocumentoRechazo, type ExplicacionRechazo,
 } from './rechazos';
+import {
+  INSTRUCCIONES_COTIZACION, MAX_MENSAJE, OPERACIONES_BASE, ROLES_COTIZACION, TIPO_COTIZACION, correosDelMensaje,
+  esquemaCotizacion, normalizarCotizacion, rucsDelMensaje, textoCotizacion, type PropuestaCotizacion,
+} from './cotizacion';
 import { NOTAS_GRE } from '../guias/notas-gre';
 
-// IA en los formularios: lee documentos y propone campos que la persona revisa y guarda, y explica
-// rechazos de SUNAT o MiFact. Si la IA no está configurada o falla, todo sigue funcionando a mano.
+// IA en los formularios: lee documentos y propone campos que la persona revisa y guarda, explica
+// rechazos de SUNAT o MiFact y ordena en servicios el pedido de un cliente para cotizarlo. Si la IA
+// no está configurada o falla, todo sigue funcionando a mano.
 
 export const PROVEEDOR_IA = 'PROVEEDOR_IA';
 const MIMES_IA = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -29,6 +34,12 @@ class LeerDocumentoDto {
 class ExplicarRechazoDto {
   @IsIn(['factura', 'guia']) documento: DocumentoRechazo;
   @IsString() @IsNotEmpty() @MaxLength(64) id: string; // el texto del rechazo se toma de la base, no del navegador
+}
+
+class RedactarCotizacionDto {
+  @IsString() @IsNotEmpty({ message: 'Pega el mensaje del cliente.' })
+  @MaxLength(MAX_MENSAJE, { message: `El mensaje es muy largo: pega solo el pedido (hasta ${MAX_MENSAJE} caracteres).` }) mensaje: string;
+  @IsString() @IsOptional() @MaxLength(64) cotizacionId?: string; // al editar una cotización existente
 }
 
 class ResultadoDto {
@@ -73,8 +84,18 @@ const AVISOS_RECHAZO: Record<string, string> = {
   vacio: 'La IA no pudo explicar este mensaje. Revísalo con el contador.',
 };
 
-// Tipos que se miden: los documentos que lee la IA y las explicaciones de rechazos.
-const TIPOS_IA = [...TIPOS_DOCUMENTO_IA, TIPO_RECHAZO];
+const AVISOS_COTIZACION: Record<string, string> = {
+  apagada: 'La redacción con IA no está configurada. Completa la cotización a mano.',
+  cuota: 'La IA alcanzó su límite de uso por ahora. Completa la cotización a mano o inténtalo más tarde.',
+  otro: 'La IA no está disponible en este momento. Completa la cotización a mano.',
+  vacio: 'La IA no encontró en el mensaje un pedido de transporte. Completa la cotización a mano.',
+};
+
+// Cliente del catálogo reconocido en el mensaje por su RUC o su correo (sin IA).
+export type ClienteDelMensaje = { nombre: string; ruc: string; direccion: string } | null;
+
+// Tipos que se miden: los documentos que lee la IA, las explicaciones de rechazos y las cotizaciones.
+const TIPOS_IA = [...TIPOS_DOCUMENTO_IA, TIPO_RECHAZO, TIPO_COTIZACION];
 
 // Solo lo necesario para explicar un rechazo (sin XML, CDR ni archivos).
 const SELECT_FACTURA = {
@@ -195,6 +216,59 @@ export class IaService {
     return { id: registro.id, explicacion, aviso: '' };
   }
 
+  /**
+   * Ordena en servicios el pedido que el cliente mandó por correo o WhatsApp. A la IA solo va el mensaje
+   * con los datos personales ocultos y la lista de operaciones de la empresa; nunca propone precios.
+   * El cliente se reconoce aparte, en el catálogo, por el RUC o el correo escritos en el mensaje.
+   */
+  async redactarCotizacion(
+    u: JwtUser, dto: RedactarCotizacionDto, ahora = Date.now(),
+  ): Promise<{ id: string; propuesta: PropuestaCotizacion | null; cliente: ClienteDelMensaje; aviso: string }> {
+    if (!ROLES_COTIZACION.includes(u.rol)) throw new ForbiddenException('No tienes permisos para este módulo.');
+    const mensaje = dto.mensaje.trim();
+    if (!mensaje) throw new BadRequestException('Pega el mensaje del cliente.');
+    const cliente = await this.clienteDelMensaje(u.sedeId, mensaje);
+    if (!this.proveedor) return { id: '', propuesta: null, cliente, aviso: AVISOS_COTIZACION.apagada };
+    this.controlarUso(u.id, ahora);
+
+    const tipos = await this.prisma.tipoOperacion.findMany({ where: { sedeId: u.sedeId, activo: true }, select: { nombre: true }, orderBy: { nombre: 'asc' } });
+    const operaciones = tipos.length ? [...new Set(tipos.map((t) => t.nombre.trim()).filter(Boolean))] : OPERACIONES_BASE;
+    const inicio = Date.now();
+    let datos: Record<string, unknown>;
+    let modelo: string;
+    try {
+      ({ datos, modelo } = await this.proveedor.leer({ instrucciones: INSTRUCCIONES_COTIZACION, esquema: esquemaCotizacion(operaciones), texto: textoCotizacion(mensaje) }));
+    } catch (e) {
+      const err = e instanceof ErrorIa ? e : new ErrorIa((e as Error)?.message || 'Error inesperado de la IA.', 'servicio');
+      alerta('IA_ERROR', err.message, { motivo: err.motivo, status: err.status || undefined, tipo: TIPO_COTIZACION, sede: u.sedeCodigo });
+      return { id: '', propuesta: null, cliente, aviso: AVISOS_COTIZACION[err.motivo] ?? AVISOS_COTIZACION.otro };
+    }
+
+    const propuesta = normalizarCotizacion(datos, operaciones);
+    if (!propuesta.servicios.length) return { id: '', propuesta: null, cliente, aviso: AVISOS_COTIZACION.vacio };
+    // Se guarda lo que propuso la IA (no el mensaje del cliente).
+    const registro = await this.prisma.iaSugerencia.create({
+      data: {
+        sedeId: u.sedeId, usuarioId: u.id, tipo: TIPO_COTIZACION, entidadId: dto.cotizacionId ?? '',
+        proveedor: this.proveedor.nombre, modelo, propuesta, duracionMs: Date.now() - inicio,
+      },
+    });
+    return { id: registro.id, propuesta, cliente, aviso: '' };
+  }
+
+  private async clienteDelMensaje(sedeId: string, mensaje: string): Promise<ClienteDelMensaje> {
+    const rucs = rucsDelMensaje(mensaje);
+    const correos = correosDelMensaje(mensaje);
+    if (!rucs.length && !correos.length) return null;
+    const clientes = await this.prisma.cliente.findMany({
+      where: { sedeId, activo: true, OR: [...(rucs.length ? [{ ruc: { in: rucs } }] : []), ...(correos.length ? [{ email: { not: '' } }] : [])] },
+      select: { nombre: true, ruc: true, email: true, direccion: true },
+      orderBy: { nombre: 'asc' },
+    });
+    const c = clientes.find((x) => rucs.includes(x.ruc)) ?? clientes.find((x) => correos.includes(x.email.trim().toLowerCase()));
+    return c ? { nombre: c.nombre, ruc: c.ruc, direccion: c.direccion } : null;
+  }
+
   /** Lo que la persona hizo con la propuesta: cuántos campos llenados por la IA terminó cambiando. */
   async registrarResultado(u: JwtUser, id: string, dto: ResultadoDto) {
     const s = await this.prisma.iaSugerencia.findFirst({ where: { id, sedeId: u.sedeId } });
@@ -243,6 +317,7 @@ class IaController {
   @Get('estado') estado() { return this.service.estado(); }
   @Post('leer-documento') leer(@CurrentUser() u: JwtUser, @Body() dto: LeerDocumentoDto) { return this.service.leer(u, dto); }
   @Post('explicar-rechazo') explicarRechazo(@CurrentUser() u: JwtUser, @Body() dto: ExplicarRechazoDto) { return this.service.explicarRechazo(u, dto); }
+  @Post('redactar-cotizacion') redactarCotizacion(@CurrentUser() u: JwtUser, @Body() dto: RedactarCotizacionDto) { return this.service.redactarCotizacion(u, dto); }
   @Patch('sugerencias/:id') resultado(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: ResultadoDto) { return this.service.registrarResultado(u, id, dto); }
   @Roles('Administrador') @Get('metricas') metricas(@CurrentUser() u: JwtUser, @Query('dias') dias?: string) {
     const n = Math.min(365, Math.max(1, parseInt(dias || '14', 10) || 14));

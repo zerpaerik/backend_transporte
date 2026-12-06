@@ -70,7 +70,7 @@ function sinVacios(campos: Record<string, string | number>): CamposIa {
 }
 
 /** Uno de los valores permitidos (sin importar tildes ni mayúsculas), escrito como en el sistema. */
-function deLista(v: unknown, opciones: string[]): string {
+export function deLista(v: unknown, opciones: string[]): string {
   const clave = (s: string) => sinTildes(s).toUpperCase();
   const s = clave(enUnaLinea(v, 40));
   return s ? opciones.find((o) => clave(o) === s) ?? '' : '';
