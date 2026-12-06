@@ -82,8 +82,9 @@ model Vehiculo {
 
   documentos DocumentoVehiculo[]
 
-  foto     Bytes?
-  fotoMime String?
+  foto      Bytes?
+  fotoMime  String?
+  fotoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -106,8 +107,9 @@ model Conductor {
   descuentoMensual Float                @default(0)
   documentos       DocumentoConductor[]
 
-  foto     Bytes?
-  fotoMime String?
+  foto      Bytes?
+  fotoMime  String?
+  fotoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -127,6 +129,7 @@ model DocumentoConductor {
   archivo       Bytes?
   archivoNombre String?
   archivoMime   String?
+  archivoClave  String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   conductor     Conductor @relation(fields: [conductorId], references: [id], onDelete: Cascade)
   conductorId   String
 
@@ -141,6 +144,7 @@ model DocumentoVehiculo {
   archivo       Bytes?
   archivoNombre String?
   archivoMime   String?
+  archivoClave  String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   vehiculo      Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade)
   vehiculoId    String
 
@@ -477,7 +481,8 @@ model Archivo {
   nombre    String
   mime      String   @default("application/octet-stream")
   size      Int      @default(0)
-  data      Bytes
+  data      Bytes // vacío si el archivo está en el almacenamiento (dataClave)
+  dataClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   createdAt DateTime @default(now())
 
   @@index([sedeId])
@@ -507,13 +512,14 @@ model Combustible {
 }
 
 model CitaArchivo {
-  id        String   @id @default(uuid())
-  viaje     Viaje    @relation(fields: [viajeId], references: [id], onDelete: Cascade)
-  viajeId   String
-  nombre    String
-  mime      String   @default("application/pdf")
-  archivo   Bytes
-  createdAt DateTime @default(now())
+  id           String   @id @default(uuid())
+  viaje        Viaje    @relation(fields: [viajeId], references: [id], onDelete: Cascade)
+  viajeId      String
+  nombre       String
+  mime         String   @default("application/pdf")
+  archivo      Bytes // vacío si el archivo está en el almacenamiento (archivoClave)
+  archivoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
+  createdAt    DateTime @default(now())
 
   @@index([viajeId])
   @@map("cita_archivos")
@@ -649,14 +655,15 @@ model FacturaItem {
 // al momento de emitir, igual que se hace con el valor referencial único.
 // Comprobante de pago de una factura (captura/voucher en JPG/PNG o PDF).
 model FacturaComprobantePago {
-  id        String   @id @default(uuid())
-  factura   Factura  @relation(fields: [facturaId], references: [id], onDelete: Cascade)
-  facturaId String
-  nombre    String   @default("comprobante")
-  mime      String   @default("application/octet-stream")
-  tipo      String   @default("pago") // pago (constancia del depósito) | documento (guía firmada, conformidad, etc.)
-  archivo   Bytes
-  createdAt DateTime @default(now())
+  id           String   @id @default(uuid())
+  factura      Factura  @relation(fields: [facturaId], references: [id], onDelete: Cascade)
+  facturaId    String
+  nombre       String   @default("comprobante")
+  mime         String   @default("application/octet-stream")
+  tipo         String   @default("pago") // pago (constancia del depósito) | documento (guía firmada, conformidad, etc.)
+  archivo      Bytes // vacío si el archivo está en el almacenamiento (archivoClave)
+  archivoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
+  createdAt    DateTime @default(now())
 
   @@index([facturaId])
   @@map("factura_comprobantes_pago")

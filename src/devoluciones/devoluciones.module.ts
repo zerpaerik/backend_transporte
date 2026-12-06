@@ -2,6 +2,7 @@ import { Module, Injectable, BadRequestException, NotFoundException, Controller,
 import { IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { AlmacenService } from '../almacen/almacen.module';
 
 const DIAS_ARCHIVAR = 15; // días en "Devuelto" antes de quitarlo del índice de devoluciones
 
@@ -51,7 +52,7 @@ const DEV_SELECT = {
 
 @Injectable()
 class DevolucionesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private almacen: AlmacenService) {}
 
   // Quita del índice (archiva) los contenedores con 15+ días en "Devuelto". No toca el
   // viaje en Operaciones; solo lo saca de devoluciones y libera sus adjuntos.
@@ -63,10 +64,12 @@ class DevolucionesService {
     });
     if (!vencidos.length) return;
     const ids = vencidos.map((v) => v.id);
+    const enAlmacen = await this.prisma.citaArchivo.findMany({ where: { viajeId: { in: ids }, archivoClave: { not: null } }, select: { archivoClave: true } });
     await this.prisma.$transaction([
       this.prisma.citaArchivo.deleteMany({ where: { viajeId: { in: ids } } }),
       this.prisma.viaje.updateMany({ where: { id: { in: ids } }, data: { devolucionArchivada: true } }),
     ]);
+    await this.almacen.borrar(enAlmacen.map((a) => a.archivoClave));
   }
 
   async list(sedeId: string) {
@@ -172,23 +175,29 @@ class DevolucionesService {
   async agregarArchivo(sedeId: string, viajeId: string, dto: ArchivoDto) {
     const v = await this.prisma.viaje.findFirst({ where: { id: viajeId, sedeId } });
     if (!v) throw new NotFoundException('Viaje no encontrado');
-    await this.prisma.citaArchivo.create({
-      data: { viajeId, archivo: Buffer.from(dto.archivoBase64, 'base64'), nombre: dto.nombre ?? 'cita', mime: dto.mime ?? 'application/pdf' },
+    const mime = dto.mime ?? 'application/pdf';
+    await this.almacen.conArchivos(sedeId, async (guardar) => {
+      const g = await guardar('citas', Buffer.from(dto.archivoBase64, 'base64'), mime);
+      await this.prisma.citaArchivo.create({
+        data: { viajeId, archivo: g.datos ?? Buffer.alloc(0), archivoClave: g.clave, nombre: dto.nombre ?? 'cita', mime },
+      });
     });
     return this.prisma.viaje.findFirst({ where: { id: viajeId, sedeId }, select: DEV_SELECT });
   }
 
   async quitarArchivo(sedeId: string, viajeId: string, archivoId: string) {
-    const a = await this.prisma.citaArchivo.findFirst({ where: { id: archivoId, viajeId, viaje: { sedeId } } });
+    const a = await this.prisma.citaArchivo.findFirst({ where: { id: archivoId, viajeId, viaje: { sedeId } }, select: { archivoClave: true } });
     if (!a) throw new NotFoundException('Archivo no encontrado');
     await this.prisma.citaArchivo.delete({ where: { id: archivoId } });
+    await this.almacen.borrar([a.archivoClave]);
     return this.prisma.viaje.findFirst({ where: { id: viajeId, sedeId }, select: DEV_SELECT });
   }
 
   async descargarArchivo(sedeId: string, archivoId: string) {
     const a = await this.prisma.citaArchivo.findFirst({ where: { id: archivoId, viaje: { sedeId } } });
     if (!a) throw new NotFoundException('Archivo no encontrado');
-    return { nombre: a.nombre, mime: a.mime, base64: Buffer.from(a.archivo).toString('base64') };
+    const archivo = (await this.almacen.leer(a.archivoClave, a.archivo)) ?? Buffer.alloc(0);
+    return { nombre: a.nombre, mime: a.mime, base64: archivo.toString('base64') };
   }
 
   // ---- Catálogo de lugares de guardado ----

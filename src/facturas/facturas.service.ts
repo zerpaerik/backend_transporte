@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AlmacenService } from '../almacen/almacen.module';
 import { Prisma } from '@prisma/client';
 import { filtroDia } from '../common/rango-fechas';
 import { ItemDto, ServicioVRDto, CreateFacturaDto, UpdateFacturaDto, PagoDto, AbonoDto, DetraccionDto, MIME_PAGO, ComprobantePagoDto } from './facturas.dto';
@@ -79,7 +80,7 @@ export const FACTURA_INCLUDE = {
 
 @Injectable()
 export class FacturasService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private almacen: AlmacenService) {}
   // La lista no lleva el XML ni el CDR de cada comprobante: pesan y la respuesta crecía con cada
   // emisión. Se entregan aparte al descargarlos (GET :id/xml).
   // Con periodo, por fecha de emisión.
@@ -126,7 +127,9 @@ export class FacturasService {
     if (f.correlativo || f.estadoDocumento) {
       throw new BadRequestException(`${f.serie}-${f.correlativo || ''} ya se envió a SUNAT: no se puede eliminar. Anúlalo (baja o nota de crédito).`);
     }
+    const adjuntos = await this.prisma.facturaComprobantePago.findMany({ where: { facturaId: id, archivoClave: { not: null } }, select: { archivoClave: true } });
     await this.prisma.factura.delete({ where: { id } });
+    await this.almacen.borrar(adjuntos.map((a) => a.archivoClave)); // la cascada de la base no llega al almacenamiento
     return { ok: true };
   }
 
@@ -229,18 +232,24 @@ export class FacturasService {
     if (archivo.length > 10 * 1024 * 1024) throw new BadRequestException('El archivo supera 10 MB.');
     const tipo = dto.tipo === 'documento' ? 'documento' : 'pago';
     if (tipo === 'pago' && !MIME_PAGO.includes(dto.mime)) throw new BadRequestException('El comprobante de pago debe ser JPG, PNG o PDF.');
-    await this.prisma.facturaComprobantePago.create({ data: { facturaId: id, archivo, nombre: dto.nombre || (tipo === 'documento' ? 'documento' : 'comprobante'), mime: dto.mime, tipo } });
+    await this.almacen.conArchivos(sedeId, async (guardar) => {
+      const g = await guardar('facturas/adjuntos', archivo, dto.mime);
+      await this.prisma.facturaComprobantePago.create({ data: { facturaId: id, archivo: g.datos ?? Buffer.alloc(0), archivoClave: g.clave, nombre: dto.nombre || (tipo === 'documento' ? 'documento' : 'comprobante'), mime: dto.mime, tipo } });
+    });
     return this.findOne(sedeId, id);
   }
   async descargarComprobantePago(sedeId: string, id: string, cid: string) {
     await this.findOne(sedeId, id);
     const c = await this.prisma.facturaComprobantePago.findFirst({ where: { id: cid, facturaId: id } });
     if (!c) throw new NotFoundException('Comprobante no encontrado');
-    return { nombre: c.nombre, mime: c.mime, base64: Buffer.from(c.archivo).toString('base64') };
+    const archivo = (await this.almacen.leer(c.archivoClave, c.archivo)) ?? Buffer.alloc(0);
+    return { nombre: c.nombre, mime: c.mime, base64: archivo.toString('base64') };
   }
   async quitarComprobantePago(sedeId: string, id: string, cid: string) {
     await this.findOne(sedeId, id);
+    const c = await this.prisma.facturaComprobantePago.findFirst({ where: { id: cid, facturaId: id }, select: { archivoClave: true } });
     await this.prisma.facturaComprobantePago.deleteMany({ where: { id: cid, facturaId: id } });
+    await this.almacen.borrar([c?.archivoClave]);
     return this.findOne(sedeId, id);
   }
 }

@@ -57,7 +57,7 @@ describe('Bono al registrar y editar el viaje', () => {
       cliente: { findFirst: async () => null, findMany: async () => [{ id: 'cl-acme', nombre: 'ACME S.A.C.' }] },
       conductor: { findMany: async () => [{ id: 'c-juan', nombre: 'JUAN PEREZ' }, { id: 'c-luis', nombre: 'LUIS ROJAS' }] },
     };
-    return { svc: new ViajesService(prisma as any, comisiones()), escritos };
+    return { svc: new ViajesService(prisma as any, comisiones(), {} as any), escritos };
   }
   const base = { id: 'v1', destino: '', tipoCarga: 'GENERAL', comisionPagada: false, comisionChofer: 0 };
 

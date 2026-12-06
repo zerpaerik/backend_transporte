@@ -6,6 +6,7 @@ import { Roles, CurrentUser, JwtUser } from '../common/decorators';
 import { idUnicoPorNombre } from '../common/nombres';
 import { rangoDe, filtroDia, filtroMomento } from '../common/rango-fechas';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
+import { AlmacenService } from '../almacen/almacen.module';
 
 export class CreateViajeDto {
   @IsString() @IsNotEmpty({ message: 'La placa del tracto es obligatoria (agrega tractos en Flota).' }) placaTracto: string;
@@ -55,7 +56,7 @@ const SIN_ADJUNTO_LEGADO = { citaArchivo: true } as const;
 
 @Injectable()
 export class ViajesService {
-  constructor(private prisma: PrismaService, private comisiones: ComisionesService) {}
+  constructor(private prisma: PrismaService, private comisiones: ComisionesService, private almacen: AlmacenService) {}
 
   // Un conductor solo ve sus propios viajes (se relacionan por su nombre). Con periodo, cuenta la
   // fecha del viaje o, si no se ingresó, el día en que se registró.
@@ -121,7 +122,13 @@ export class ViajesService {
     }
     return this.prisma.viaje.update({ where: { id }, data, omit: SIN_ADJUNTO_LEGADO });
   }
-  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id }, omit: SIN_ADJUNTO_LEGADO }); }
+  async remove(sedeId: string, id: string) {
+    await this.findOne(sedeId, id);
+    const adjuntos = await this.prisma.citaArchivo.findMany({ where: { viajeId: id, archivoClave: { not: null } }, select: { archivoClave: true } });
+    const borrado = await this.prisma.viaje.delete({ where: { id }, omit: SIN_ADJUNTO_LEGADO });
+    await this.almacen.borrar(adjuntos.map((a) => a.archivoClave)); // la cascada de la base no llega al almacenamiento
+    return borrado;
+  }
 }
 
 // Operaciones: los mismos roles que en el menú.

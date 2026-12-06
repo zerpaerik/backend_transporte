@@ -42,7 +42,7 @@ describe('Periodo opcional de las listas (?desde y ?hasta)', () => {
   it('viajes: por fecha del viaje o, si no se ingresó, por el día de registro; el conductor sigue viendo solo los suyos', async () => {
     const consultas: any[] = [];
     const prisma = { viaje: { findMany: async (q: any) => { consultas.push(q); return []; } } } as unknown as PrismaService;
-    const svc = new ViajesService(prisma, {} as any);
+    const svc = new ViajesService(prisma, {} as any, {} as any);
     await svc.findAll('s1');
     await svc.findAll('s1', 'JUAN PEREZ', { desde: '2026-12-01' });
     assert.deepEqual(consultas[0].where, { sedeId: 's1' });
@@ -55,7 +55,7 @@ describe('Periodo opcional de las listas (?desde y ?hasta)', () => {
   it('facturas: por fecha de emisión; sin periodo, la misma consulta de siempre', async () => {
     const consultas: any[] = [];
     const prisma = { factura: { findMany: async (q: any) => { consultas.push(q); return []; } } } as unknown as PrismaService;
-    const svc = new FacturasService(prisma);
+    const svc = new FacturasService(prisma, {} as any);
     await svc.findAll('s1');
     await svc.findAll('s1', { desde: '2026-01-01', hasta: '2026-01-31' });
     assert.deepEqual(consultas[0].where, { sedeId: 's1' });
