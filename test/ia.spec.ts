@@ -4,7 +4,7 @@ import { Global, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { capturarLogs } from './utils';
 import { GeminiProveedor, ErrorIa, crearProveedorIa, textoDeSalida, MODELO_GEMINI_POR_DEFECTO, type ProveedorIa } from '../src/ia/gemini.proveedor';
-import { DOCUMENTOS_IA, fechaValida } from '../src/ia/documentos';
+import { DOCUMENTOS_IA, fechaValida, rucValido, contenedorValido, tamanioContenedor, horaValida, guiaValida, placaValida, galonesDe } from '../src/ia/documentos';
 import { IaService, IaModule, mismoValor, MAX_LECTURAS_POR_HORA, MAX_BYTES_IA } from '../src/ia/ia.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import type { JwtUser } from '../src/common/decorators';
@@ -144,6 +144,111 @@ describe('Limpieza de lo que propone la IA', () => {
       assert.deepEqual([...e.required].sort(), Object.keys(e.properties).sort());
       assert.equal(e.additionalProperties, false);
     }
+  });
+});
+
+describe('Validaciones exactas de lo que lee la IA', () => {
+  it('RUC: 11 dígitos, prefijo de contribuyente y dígito verificador', () => {
+    assert.equal(rucValido('20100047218'), '20100047218');
+    assert.equal(rucValido(' 20.100.047.218 '), '20100047218');
+    assert.equal(rucValido(20100047218), '20100047218');
+    for (const r of ['20100047219', '30100047218', '2010004721', 'RUC20100047218', null]) assert.equal(rucValido(r), '', String(r));
+  });
+
+  it('contenedor: formato ISO 6346 y dígito de control', () => {
+    assert.equal(contenedorValido('CSQU3054383'), 'CSQU3054383');
+    assert.equal(contenedorValido('csqu 305438-3'), 'CSQU3054383');
+    for (const c of ['CSQU3054384', 'CSQA3054383', 'CSU3054383', 'CSQU305438', null]) assert.equal(contenedorValido(c), '', String(c));
+  });
+
+  it("tamaño: 20', 40' o 40' HC; el código ISO manda sobre el texto", () => {
+    assert.equal(tamanioContenedor('40HC', null), "40' HC");
+    assert.equal(tamanioContenedor('40 high cube', null), "40' HC");
+    assert.equal(tamanioContenedor("40'", null), "40'");
+    assert.equal(tamanioContenedor('20 pies', null), "20'");
+    assert.equal(tamanioContenedor(null, '45G1'), "40' HC");
+    assert.equal(tamanioContenedor('40', '22G1'), "20'");
+    assert.equal(tamanioContenedor(null, '42R1'), "40'");
+    assert.equal(tamanioContenedor('45', 'L5G1'), '');
+  });
+
+  it('hora: siempre HH:MM en 24 horas', () => {
+    const casos: Array<[unknown, string]> = [['8:00', '08:00'], ['14:30:00', '14:30'], ['2:30 PM', '14:30'], ['12:15 a.m.', '00:15'], ['12:00 PM', '12:00'], ['25:00', ''], ['8', ''], ['13:00 PM', ''], [null, '']];
+    for (const [v, esperado] of casos) assert.equal(horaValida(v), esperado, String(v));
+  });
+
+  it('guía: SERIE-NÚMERO sin ceros a la izquierda', () => {
+    assert.deepEqual(guiaValida('T001-00026916'), { serie: 'T001', numero: '26916' });
+    assert.deepEqual(guiaValida('v001 1028'), { serie: 'V001', numero: '1028' });
+    for (const g of ['T001-0', 'T01-123', 'T001-123456789', null]) assert.equal(guiaValida(g), null, String(g));
+  });
+
+  it('placa: 6 caracteres con letras y números, como ABC-123', () => {
+    assert.equal(placaValida('abc 123'), 'ABC-123');
+    assert.equal(placaValida('A1B-234'), 'A1B-234');
+    for (const p of ['ABCDEF', '123456', 'AB-12', null]) assert.equal(placaValida(p), '', String(p));
+  });
+
+  it('galones: los litros se convierten en el código; m³ y cantidades absurdas se descartan', () => {
+    assert.equal(galonesDe(20, 'galones'), 20);
+    assert.equal(galonesDe(75.7, 'litros'), 20);
+    assert.equal(galonesDe('37.85', 'Lts'), 10);
+    assert.equal(galonesDe(10, 'm3'), 0);
+    assert.equal(galonesDe(2000, 'galones'), 0);
+    assert.equal(galonesDe(20, null), 0);
+  });
+});
+
+describe('Lecturas de la fase 5: detracción, cita o guía y voucher de combustible', () => {
+  const HOY = '2026-12-05';
+  const leer = (tipo: keyof typeof DOCUMENTOS_IA, d: Record<string, unknown>) => DOCUMENTOS_IA[tipo].normalizar({ legible: true, ...d }, HOY);
+
+  it('constancia de detracción: número, fecha, monto y, para cotejar, RUC, comprobante y código', () => {
+    assert.deepEqual(
+      leer('constancia_detraccion', {
+        numeroConstancia: ' 0123 456 789 ', fecha: '2026-12-04', monto: 47, rucProveedor: '20100047218', rucAdquiriente: '20100047219',
+        serieComprobante: 'f001', numeroComprobante: '00000123', codigoBienServicio: '27',
+      }),
+      { numeroConstancia: '0123456789', fecha: '2026-12-04', monto: 47, rucProveedor: '20100047218', comprobante: 'F001-123', codigoBienServicio: '027' },
+    );
+    assert.equal('numeroConstancia' in leer('constancia_detraccion', { numeroConstancia: 'ABC' }), false);
+    assert.equal('fecha' in leer('constancia_detraccion', { fecha: '2026-12-08' }), false, 'un depósito no es futuro');
+  });
+
+  it('cita: contenedor, tamaño y hora; nunca un número de guía', () => {
+    assert.deepEqual(
+      leer('cita_guia', { tipoDocumento: 'cita', contenedor: 'CSQU 305438 3', tamanio: '40HC', codigoIso: null, horaCita: '2:30 PM', numeroGuia: 'T001-1' }),
+      { tipoDocumento: 'cita', contenedor: 'CSQU3054383', tamanio: "40' HC", horaCita: '14:30' },
+    );
+  });
+
+  it('guía: la serie dice si es del remitente (T) o del transportista (V); la hora no se toma', () => {
+    assert.deepEqual(
+      leer('cita_guia', { tipoDocumento: 'guia_transportista', contenedor: 'CSQU3054384', tamanio: '20', horaCita: '08:00', numeroGuia: 'T001-000123' }),
+      { tipoDocumento: 'guia_transportista', tamanio: "20'", guiaRemitente: 'T001-123' },
+    );
+    assert.equal(leer('cita_guia', { tipoDocumento: 'guia_transportista', numeroGuia: 'EG07-45' }).guiaTransportista, 'EG07-45');
+    assert.equal(leer('cita_guia', { tipoDocumento: null, numeroGuia: 'V001-9' }).guiaTransportista, 'V001-9');
+    assert.deepEqual(leer('cita_guia', { tipoDocumento: null, numeroGuia: 'EG07-45' }), {}, 'sin serie T/V ni tipo, no se sabe a qué campo va');
+  });
+
+  it('voucher de combustible: litros a galones, solo soles y valores de las listas del formulario', () => {
+    assert.deepEqual(
+      leer('voucher_combustible', {
+        fecha: '2026-12-04', placa: 'abc123', cantidad: 75.7, unidad: 'litros', monto: 350.5, moneda: 'S/', tipoCombustible: 'diesel',
+        kilometraje: 125430, tipoPago: 'credito', grifo: ' Repsol  Av. Argentina ', numeroVoucher: 'B001-123',
+      }),
+      { fecha: '2026-12-04', placa: 'ABC-123', galones: 20, monto: 350.5, tipoCombustible: 'Diésel', kilometraje: 125430, tipoPago: 'Crédito', grifo: 'Repsol Av. Argentina', numeroVoucher: 'B001-123' },
+    );
+    assert.equal('monto' in leer('voucher_combustible', { monto: 100, moneda: 'USD' }), false, 'el registro es en soles');
+    assert.equal('galones' in leer('voucher_combustible', { tipoCombustible: 'GNV', cantidad: 12, unidad: 'galones' }), false, 'el GNV se vende en m³');
+    assert.equal('tipoPago' in leer('voucher_combustible', { tipoPago: 'Tarjeta' }), false);
+  });
+
+  it('cada lectura nueva respeta los roles de su pantalla', () => {
+    assert.deepEqual(DOCUMENTOS_IA.constancia_detraccion.roles, ['Administrador', 'Operador', 'Contable']);
+    assert.deepEqual(DOCUMENTOS_IA.cita_guia.roles, ['Administrador', 'Operador']);
+    assert.deepEqual(DOCUMENTOS_IA.voucher_combustible.roles, ['Administrador', 'Operador', 'Mecánico']);
   });
 });
 
