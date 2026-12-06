@@ -23,6 +23,35 @@ model Sede {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Datos de la empresa: cada tabla con sedeId apunta aquí (llave foránea).
+  vehiculos          Vehiculo[]
+  conductores        Conductor[]
+  tiposOperacion     TipoOperacion[]
+  clientes           Cliente[]
+  puertos            Puerto[]
+  agenda             Agenda[]
+  peajes             Peaje[]
+  proveedores        Proveedor[]
+  comisiones         Comision[]
+  planillas          Planilla[]
+  ordenesTrabajo     OrdenTrabajo[]
+  repuestos          Repuesto[]
+  neumaticos         Neumatico[]
+  viajes             Viaje[]
+  carpetas           Carpeta[]
+  archivos           Archivo[]
+  combustible        Combustible[]
+  lugaresGuardado    LugarGuardado[]
+  facturas           Factura[]
+  emisor             EmisorConfig?
+  cuentasBancarias   CuentaBancaria[]
+  correlativos       Correlativo[]
+  guiasTransportista GuiaTransportista[]
+  empleados          Empleado[]
+  cotizaciones       Cotizacion[]
+  detraccionLotes    DetraccionLote[]
+  iaSugerencias      IaSugerencia[]
+
   @@map("sedes")
 }
 
@@ -53,13 +82,15 @@ model Vehiculo {
 
   documentos DocumentoVehiculo[]
 
-  foto     Bytes?
-  fotoMime String?
+  foto      Bytes?
+  fotoMime  String?
+  fotoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@unique([sedeId, placa])
   @@index([sedeId])
@@ -76,13 +107,15 @@ model Conductor {
   descuentoMensual Float                @default(0)
   documentos       DocumentoConductor[]
 
-  foto     Bytes?
-  fotoMime String?
+  foto      Bytes?
+  fotoMime  String?
+  fotoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("conductores")
@@ -96,6 +129,7 @@ model DocumentoConductor {
   archivo       Bytes?
   archivoNombre String?
   archivoMime   String?
+  archivoClave  String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   conductor     Conductor @relation(fields: [conductorId], references: [id], onDelete: Cascade)
   conductorId   String
 
@@ -110,6 +144,7 @@ model DocumentoVehiculo {
   archivo       Bytes?
   archivoNombre String?
   archivoMime   String?
+  archivoClave  String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   vehiculo      Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade)
   vehiculoId    String
 
@@ -121,6 +156,7 @@ model TipoOperacion {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -138,6 +174,7 @@ model Cliente {
   contacto  String   @default("")
   direccion String   @default("")
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -150,6 +187,7 @@ model Puerto {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -172,6 +210,7 @@ model Agenda {
   observacion String   @default("")
   estado      String   @default("Programado") // Programado | Confirmado | Realizado | Cancelado
   sedeId      String
+  sede        Sede     @relation(fields: [sedeId], references: [id])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -185,6 +224,7 @@ model Peaje {
   ejes      Int      @default(0)
   monto     Float    @default(0)
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -200,6 +240,7 @@ model Proveedor {
   contacto    String   @default("")
   telefono    String   @default("")
   sedeId      String
+  sede        Sede     @relation(fields: [sedeId], references: [id])
   activo      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -215,6 +256,7 @@ model Comision {
   imo       Float    @default(0)
   reefer    Float    @default(0)
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -226,7 +268,9 @@ model Comision {
 model Planilla {
   id                String              @id @default(uuid())
   sedeId            String
+  sede              Sede                @relation(fields: [sedeId], references: [id])
   conductor         String
+  conductorId       String              @default("") // conductor registrado (los viajes se buscan por este id)
   semanaDesde       DateTime            @db.Date
   semanaHasta       DateTime            @db.Date
   sueldoDia         Float               @default(0)
@@ -290,6 +334,7 @@ model OrdenTrabajo {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("ordenes_trabajo")
@@ -312,6 +357,7 @@ model Repuesto {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("repuestos")
@@ -332,6 +378,7 @@ model Neumatico {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("neumaticos")
@@ -342,7 +389,9 @@ model Viaje {
   placaTracto       String
   carreta           String    @default("")
   conductor         String    @default("")
+  conductorId       String    @default("") // conductor registrado; vacío si es externo o no se encontró
   cliente           String // cliente que SOLICITA el servicio (p. ej. agencia de aduana)
+  clienteId         String    @default("") // cliente del catálogo; vacío si no está registrado
   clienteFactura    String    @default("") // a quién se factura; si vacío, se factura al solicitante
   operacion         String // IMPO | EXPO | Carga suelta
   contenedor        String
@@ -398,8 +447,10 @@ model Viaje {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
+  @@index([sedeId, conductorId])
   @@map("viajes")
 }
 
@@ -407,6 +458,7 @@ model Viaje {
 model Carpeta {
   id        String    @id @default(uuid())
   sedeId    String
+  sede      Sede      @relation(fields: [sedeId], references: [id])
   nombre    String
   parentId  String? // null = carpeta raíz
   parent    Carpeta?  @relation("CarpetaHijos", fields: [parentId], references: [id], onDelete: Cascade)
@@ -423,12 +475,14 @@ model Carpeta {
 model Archivo {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   carpetaId String
   carpeta   Carpeta  @relation(fields: [carpetaId], references: [id], onDelete: Cascade)
   nombre    String
   mime      String   @default("application/octet-stream")
   size      Int      @default(0)
-  data      Bytes
+  data      Bytes // vacío si el archivo está en el almacenamiento (dataClave)
+  dataClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
   createdAt DateTime @default(now())
 
   @@index([sedeId])
@@ -451,19 +505,21 @@ model Combustible {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("combustible")
 }
 
 model CitaArchivo {
-  id        String   @id @default(uuid())
-  viaje     Viaje    @relation(fields: [viajeId], references: [id], onDelete: Cascade)
-  viajeId   String
-  nombre    String
-  mime      String   @default("application/pdf")
-  archivo   Bytes
-  createdAt DateTime @default(now())
+  id           String   @id @default(uuid())
+  viaje        Viaje    @relation(fields: [viajeId], references: [id], onDelete: Cascade)
+  viajeId      String
+  nombre       String
+  mime         String   @default("application/pdf")
+  archivo      Bytes // vacío si el archivo está en el almacenamiento (archivoClave)
+  archivoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
+  createdAt    DateTime @default(now())
 
   @@index([viajeId])
   @@map("cita_archivos")
@@ -473,6 +529,7 @@ model LugarGuardado {
   id        String   @id @default(uuid())
   nombre    String
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -482,20 +539,20 @@ model LugarGuardado {
 }
 
 model Factura {
-  id          String   @id @default(uuid())
-  serie       String
-  tipo        String // Factura | Boleta | N. Crédito
-  cliente     String
-  ruc         String   @default("-")
-  direccion   String   @default("")
-  fecha       DateTime @db.Date
-  viaje       String   @default("-")
+  id            String   @id @default(uuid())
+  serie         String
+  tipo          String // Factura | Boleta | N. Crédito
+  cliente       String
+  ruc           String   @default("-")
+  direccion     String   @default("")
+  fecha         DateTime @db.Date
+  viaje         String   @default("-")
   // Códigos de los viajes de Operaciones que incluye este comprobante (p. ej. OP-0012). Al emitirse,
   // el número del comprobante se anota solo en el campo "factura" de cada uno de esos viajes.
   viajesCodigos String[] @default([])
-  monto       Float    @default(0)
-  igv         Float    @default(0)
-  estadoSunat String   @default("Emitida") // Emitida | Aceptada | Pagada | Anulada
+  monto         Float    @default(0)
+  igv           Float    @default(0)
+  estadoSunat   String   @default("Emitida") // Emitida | Aceptada | Pagada | Anulada
 
   // --- Facturación electrónica (MiFact / SUNAT) — aditivo, no rompe lo anterior ---
   tipoDocCodigo         String                   @default("01") // 01 factura · 03 boleta · 07 NC · 08 ND
@@ -570,6 +627,7 @@ model Factura {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("facturas")
@@ -597,14 +655,15 @@ model FacturaItem {
 // al momento de emitir, igual que se hace con el valor referencial único.
 // Comprobante de pago de una factura (captura/voucher en JPG/PNG o PDF).
 model FacturaComprobantePago {
-  id        String   @id @default(uuid())
-  factura   Factura  @relation(fields: [facturaId], references: [id], onDelete: Cascade)
-  facturaId String
-  nombre    String   @default("comprobante")
-  mime      String   @default("application/octet-stream")
-  tipo      String   @default("pago") // pago (constancia del depósito) | documento (guía firmada, conformidad, etc.)
-  archivo   Bytes
-  createdAt DateTime @default(now())
+  id           String   @id @default(uuid())
+  factura      Factura  @relation(fields: [facturaId], references: [id], onDelete: Cascade)
+  facturaId    String
+  nombre       String   @default("comprobante")
+  mime         String   @default("application/octet-stream")
+  tipo         String   @default("pago") // pago (constancia del depósito) | documento (guía firmada, conformidad, etc.)
+  archivo      Bytes // vacío si el archivo está en el almacenamiento (archivoClave)
+  archivoClave String? // clave del archivo en el almacenamiento (R2); con ella, los bytes no están en la base
+  createdAt    DateTime @default(now())
 
   @@index([facturaId])
   @@map("factura_comprobantes_pago")
@@ -635,6 +694,7 @@ model FacturaServicioVR {
 model EmisorConfig {
   id                     String   @id @default(uuid())
   sedeId                 String   @unique
+  sede                   Sede     @relation(fields: [sedeId], references: [id])
   ruc                    String   @default("")
   razonSocial            String   @default("")
   nombreComercial        String   @default("")
@@ -673,6 +733,7 @@ model EmisorConfig {
 model CuentaBancaria {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   banco     String   @default("")
   moneda    String   @default("Soles") // Soles | Dólares
   numero    String   @default("")
@@ -692,6 +753,7 @@ model CuentaBancaria {
 model Correlativo {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   tipoDoc   String // 01 · 03 · 07 · 08
   serie     String
   siguiente Int      @default(1) // próximo correlativo a emitir
@@ -706,6 +768,7 @@ model Correlativo {
 model GuiaTransportista {
   id                String    @id @default(uuid())
   sedeId            String
+  sede              Sede      @relation(fields: [sedeId], references: [id])
   viajeId           String
   serie             String    @default("")
   correlativo       String    @default("")
@@ -767,6 +830,7 @@ model Empleado {
   updatedAt DateTime @updatedAt
 
   sedeId String
+  sede   Sede   @relation(fields: [sedeId], references: [id])
 
   @@index([sedeId])
   @@map("empleados")
@@ -777,6 +841,7 @@ model Empleado {
 model Cotizacion {
   id               String           @id @default(uuid())
   sedeId           String
+  sede             Sede             @relation(fields: [sedeId], references: [id])
   numero           Int
   codigo           String // COT-0854
   fecha            DateTime
@@ -852,6 +917,7 @@ model FacturaAbono {
 model DetraccionLote {
   id        String   @id @default(uuid())
   sedeId    String
+  sede      Sede     @relation(fields: [sedeId], references: [id])
   numero    String // AAAA + correlativo de 2 dígitos (p. ej. 202623)
   total     Float    @default(0) // soles
   cantidad  Int      @default(0)
@@ -862,4 +928,40 @@ model DetraccionLote {
   @@unique([sedeId, numero])
   @@index([sedeId])
   @@map("detraccion_lotes")
+}
+
+// Lecturas de documentos con IA (piloto): qué campos propuso la IA y qué guardó la persona, para
+// medir cuántos corrige. No guarda el documento (ese se adjunta por el flujo normal de cada pantalla).
+model IaSugerencia {
+  id               String    @id @default(uuid())
+  sedeId           String
+  sede             Sede      @relation(fields: [sedeId], references: [id])
+  usuarioId        String
+  tipo             String // comprobante_pago | vencimiento_documento
+  entidadId        String    @default("") // factura, conductor o vehículo donde se usó
+  proveedor        String // gemini
+  modelo           String
+  propuesta        Json // campos que propuso la IA (ya validados)
+  aplicados        Json? // campos que se llenaron en el formulario
+  final            Json? // lo que la persona guardó en esos campos
+  camposAplicados  Int       @default(0)
+  camposCorregidos Int?
+  estado           String    @default("propuesta") // propuesta | aceptada | descartada
+  duracionMs       Int       @default(0)
+  createdAt        DateTime  @default(now())
+  resueltaEn       DateTime?
+
+  @@index([sedeId, createdAt])
+  @@map("ia_sugerencias")
+}
+
+// Bloqueos cortos entre instancias del backend: una fila por operación en curso (p. ej. el envío de un
+// comprobante a SUNAT), para que no se haga dos veces a la vez. Vence sola si el proceso se cae.
+model Bloqueo {
+  clave     String   @id // p. ej. emision:<id de la factura>, gre:<id del viaje>
+  token     String // quién la tiene: solo ese proceso la suelta
+  hasta     DateTime // vencimiento
+  createdAt DateTime @default(now())
+
+  @@map("bloqueos")
 }

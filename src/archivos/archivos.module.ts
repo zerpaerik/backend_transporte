@@ -2,6 +2,7 @@ import { Module, Injectable, NotFoundException, BadRequestException, ConflictExc
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsOptional, IsString, IsNotEmpty, IsInt } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { AlmacenService } from '../almacen/almacen.module';
 
 const MAX_BYTES = 20 * 1024 * 1024; // 20 MB por archivo
 const ARCHIVO_SELECT = { id: true, nombre: true, mime: true, size: true, createdAt: true, carpetaId: true };
@@ -44,7 +45,7 @@ const claveNombre = (nombre: string) => nombre.normalize('NFC').trim().toLocaleL
 
 @Injectable()
 class ArchivosService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private almacen: AlmacenService) {}
 
   private async carpetaDeSede(sedeId: string, id: string) {
     const c = await this.prisma.carpeta.findFirst({ where: { id, sedeId } });
@@ -106,8 +107,19 @@ class ArchivosService {
   }
   async borrarCarpeta(sedeId: string, id: string) {
     await this.carpetaDeSede(sedeId, id);
+    const claves = await this.clavesDelArbol(sedeId, id);
     await this.prisma.carpeta.delete({ where: { id } }); // cascada: subcarpetas y archivos
+    await this.almacen.borrar(claves); // la cascada de la base no llega al almacenamiento
     return { ok: true };
+  }
+  // Claves en el almacenamiento de los archivos de una carpeta y de todas sus subcarpetas.
+  private async clavesDelArbol(sedeId: string, carpetaId: string) {
+    const ids = [carpetaId];
+    for (let nivel = [carpetaId]; nivel.length; ids.push(...nivel)) {
+      nivel = (await this.prisma.carpeta.findMany({ where: { sedeId, parentId: { in: nivel } }, select: { id: true } })).map((c) => c.id);
+    }
+    const archivos = await this.prisma.archivo.findMany({ where: { carpetaId: { in: ids }, dataClave: { not: null } }, select: { dataClave: true } });
+    return archivos.map((a) => a.dataClave);
   }
   async crearMeses(sedeId: string, carpetaId: string, anio?: number) {
     await this.carpetaDeSede(sedeId, carpetaId);
@@ -134,11 +146,15 @@ class ArchivosService {
     const data = Buffer.from(dto.base64, 'base64');
     if (data.length === 0) throw new BadRequestException('El archivo está vacío.');
     if (data.length > MAX_BYTES) throw new BadRequestException('El archivo supera el límite de 20 MB.');
-    const a = await this.prisma.archivo.create({
-      data: { sedeId, carpetaId: dto.carpetaId, nombre, mime: dto.mime ?? 'application/octet-stream', size: data.length, data },
-      select: ARCHIVO_SELECT,
+    const mime = dto.mime ?? 'application/octet-stream';
+    return this.almacen.conArchivos(sedeId, async (guardar) => {
+      const g = await guardar('archivos', data, mime);
+      // En el almacenamiento, la columna queda vacía (es obligatoria) y el archivo se ubica por su clave.
+      return this.prisma.archivo.create({
+        data: { sedeId, carpetaId: dto.carpetaId, nombre, mime, size: data.length, data: g.datos ?? Buffer.alloc(0), dataClave: g.clave },
+        select: ARCHIVO_SELECT,
+      });
     });
-    return a;
   }
 
   // Mueve archivos a otra carpeta de la sede. Los que chocan con un nombre que ya existe
@@ -173,7 +189,8 @@ class ArchivosService {
   async descargar(sedeId: string, id: string) {
     const a = await this.prisma.archivo.findFirst({ where: { id, sedeId } });
     if (!a) throw new NotFoundException('Archivo no encontrado');
-    return { nombre: a.nombre, mime: a.mime, base64: Buffer.from(a.data).toString('base64') };
+    const data = (await this.almacen.leer(a.dataClave, a.data)) ?? Buffer.alloc(0);
+    return { nombre: a.nombre, mime: a.mime, base64: data.toString('base64') };
   }
   async renombrarArchivo(sedeId: string, id: string, nombre: string) {
     const a = await this.prisma.archivo.findFirst({ where: { id, sedeId }, select: { id: true, carpetaId: true } });
@@ -186,9 +203,10 @@ class ArchivosService {
     return this.prisma.archivo.update({ where: { id }, data: { nombre: nuevo }, select: ARCHIVO_SELECT });
   }
   async borrarArchivo(sedeId: string, id: string) {
-    const a = await this.prisma.archivo.findFirst({ where: { id, sedeId }, select: { id: true } });
+    const a = await this.prisma.archivo.findFirst({ where: { id, sedeId }, select: { id: true, dataClave: true } });
     if (!a) throw new NotFoundException('Archivo no encontrado');
     await this.prisma.archivo.delete({ where: { id } });
+    await this.almacen.borrar([a.dataClave]);
     return { ok: true };
   }
 

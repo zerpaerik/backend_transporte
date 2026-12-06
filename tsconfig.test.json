@@ -1,0 +1,12 @@
+{
+  // Pruebas automáticas (npm test): se compilan a .test-dist y se ejecutan con el runner nativo
+  // de Node (node --test). El build de producción (tsconfig.json) no incluye la carpeta test/.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./.test-dist",
+    "declaration": false,
+    "incremental": false
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules", "dist", ".test-dist"]
+}

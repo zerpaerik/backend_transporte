@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { idUnicoPorNombre } from '../common/nombres';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
 
 class GenerarDto {
@@ -91,12 +92,19 @@ class PlanillasService {
   }
 
   async generar(sedeId: string, dto: GenerarDto) {
-    const [sede, cond] = await Promise.all([
+    const [sede, conductores] = await Promise.all([
       this.prisma.sede.findUnique({ where: { id: sedeId }, select: { sueldoDia: true } }),
-      this.prisma.conductor.findFirst({ where: { sedeId, nombre: dto.conductor }, select: { descuentoMensual: true } }),
+      this.prisma.conductor.findMany({ where: { sedeId }, select: { id: true, nombre: true, descuentoMensual: true } }),
     ]);
+    const conductorId = idUnicoPorNombre(conductores, dto.conductor);
+    const cond = conductores.find((c) => c.id === conductorId) ?? conductores.find((c) => c.nombre === dto.conductor);
     const sueldoDia = sede?.sueldoDia ?? 0;
     const cuotaSemanal = Math.round(((cond?.descuentoMensual ?? 0) / 4) * 100) / 100;
+    // Viajes y borradores de este conductor: por su id (aunque el nombre del viaje se haya escrito o
+    // cambiado distinto) y, por compatibilidad, los antiguos sin id que llevan su nombre.
+    const delConductor = conductorId
+      ? { OR: [{ conductorId }, { conductorId: '', conductor: dto.conductor }] }
+      : { conductor: dto.conductor };
 
     const desde = new Date(dto.semanaDesde + 'T00:00:00');
     const hasta = new Date(dto.semanaHasta + 'T23:59:59');
@@ -114,7 +122,7 @@ class PlanillasService {
     // Si ya hay un borrador de este conductor y semana, se le agregan los viajes
     // nuevos (sin borrar lo ya editado); si no, se crea uno nuevo.
     const borrador = await this.prisma.planilla.findFirst({
-      where: { sedeId, conductor: dto.conductor, semanaDesde, semanaHasta, estado: 'Borrador' },
+      where: { sedeId, semanaDesde, semanaHasta, estado: 'Borrador', ...delConductor },
       include: { lineas: { orderBy: { orden: 'asc' } } },
     });
     const yaEnBorrador = new Set((borrador?.lineas ?? []).map((l) => l.viajeId).filter(Boolean));
@@ -125,13 +133,17 @@ class PlanillasService {
     const viajes = await this.prisma.viaje.findMany({
       where: {
         sedeId,
-        conductor: dto.conductor,
         // comisión ya saldada (por planilla o por el módulo de comisiones)
         comisionPagada: false,
         ...(consumidos.length ? { id: { notIn: consumidos } } : {}),
-        OR: [
-          { fechaViaje: { gte: fvDesde, lte: fvHasta } },
-          { fechaViaje: null, createdAt: { gte: desde, lte: hasta } },
+        AND: [
+          delConductor,
+          {
+            OR: [
+              { fechaViaje: { gte: fvDesde, lte: fvHasta } },
+              { fechaViaje: null, createdAt: { gte: desde, lte: hasta } },
+            ],
+          },
         ],
       },
       orderBy: [{ fechaViaje: 'asc' }, { createdAt: 'asc' }],
@@ -180,7 +192,7 @@ class PlanillasService {
 
     const planilla = await this.prisma.planilla.create({
       data: {
-        sedeId, conductor: dto.conductor, semanaDesde, semanaHasta,
+        sedeId, conductor: dto.conductor, conductorId, semanaDesde, semanaHasta,
         sueldoDia, estado: 'Borrador',
         lineas: { create: nuevasLineas },
         // Arranca con la cuota semanal del conductor como primer descuento (si tiene).

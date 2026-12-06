@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
+import { AlmacenModule } from './almacen/almacen.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
@@ -33,11 +34,14 @@ import { AgendaModule } from './agenda/agenda.module';
 import { DevolucionesModule } from './devoluciones/devoluciones.module';
 import { CotizacionesModule } from './cotizaciones/cotizaciones.module';
 import { DetraccionesModule } from './detracciones/detracciones.module';
+import { MonitoreoModule } from './monitoreo/monitoreo.module';
+import { IaModule } from './ia/ia.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
+    AlmacenModule,
     AuthModule,
     UsuariosModule,
     VehiculosModule,
@@ -66,6 +70,8 @@ import { DetraccionesModule } from './detracciones/detracciones.module';
     PeajesModule,
     ProveedoresModule,
     AgendaModule,
+    MonitoreoModule,
+    IaModule,
   ],
   controllers: [AppController],
   providers: [

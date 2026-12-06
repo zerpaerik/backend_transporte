@@ -1,20 +1,18 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { DateSerializerInterceptor } from './common/date-serializer.interceptor';
-import { PrismaExceptionFilter } from './common/prisma-exception.filter';
+import { MedicionListasInterceptor } from './common/medicion-listas.interceptor';
+import { aplicarFiltrosDeErrores } from './common/errores.filter';
+import { aplicarSeguridadHttp } from './common/http-security';
 
 // Zona horaria del backend: Perú (America/Lima). Se puede sobreescribir con la
 // variable de entorno TZ. Afecta a new Date(), rangos de fecha y logs.
 process.env.TZ = process.env.TZ || 'America/Lima';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  // Límite ampliado para permitir PDF en base64.
-  app.use(json({ limit: '25mb' }));
-  app.use(urlencoded({ extended: true, limit: '25mb' }));
+  // El cuerpo de las peticiones lo lee aplicarSeguridadHttp (con límite según la ruta).
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
 
   app.setGlobalPrefix('api');
 
@@ -25,6 +23,10 @@ async function bootstrap() {
     credentials: true,
   });
 
+  // Después de CORS: así un error de tamaño (413) también lleva los encabezados CORS y el
+  // navegador muestra el mensaje en vez de un falso "sin conexión".
+  aplicarSeguridadHttp(app);
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -33,8 +35,10 @@ async function bootstrap() {
     }),
   );
 
-  app.useGlobalInterceptors(new DateSerializerInterceptor());
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  // Fechas en formato de Perú y aviso (LISTA_GRANDE) cuando una lista crece demasiado.
+  app.useGlobalInterceptors(new DateSerializerInterceptor(), new MedicionListasInterceptor());
+  // Errores de Prisma traducidos (409/404) y alertas en el log de todo error del servidor.
+  aplicarFiltrosDeErrores(app);
 
   const port = process.env.PORT ? Number(process.env.PORT) : 3001;
   await app.listen(port, '0.0.0.0');

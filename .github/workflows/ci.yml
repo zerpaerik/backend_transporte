@@ -1,0 +1,39 @@
+# Compila el backend en cada push a main y en cada pull request hacia main, con los mismos pasos
+# que usa Railway al desplegar (npm ci + npm run build). Un error de compilación se ve aquí,
+# antes de llegar a producción.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar (prisma generate + nest build)
+        run: npm run build
+
+      - name: Pruebas (bono, detracción y numeración)
+        run: npm test

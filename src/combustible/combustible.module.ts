@@ -1,8 +1,9 @@
-import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
+import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsNumber, IsOptional, IsString, IsNotEmpty, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { rangoDe, filtroDia } from '../common/rango-fechas';
 
 class CreateCombustibleDto {
   @IsDateString() fecha: string;
@@ -27,8 +28,10 @@ function toData(dto: Partial<CreateCombustibleDto>) {
 class CombustibleService {
   constructor(private prisma: PrismaService) {}
 
-  findAll(sedeId: string) {
-    return this.prisma.combustible.findMany({ where: { sedeId }, orderBy: [{ fecha: 'desc' }, { kilometraje: 'desc' }] });
+  // Con periodo, por fecha de la carga.
+  findAll(sedeId: string, periodo?: { desde?: string; hasta?: string } | null) {
+    const where = { sedeId, ...(periodo ? { fecha: filtroDia(periodo) } : {}) };
+    return this.prisma.combustible.findMany({ where, orderBy: [{ fecha: 'desc' }, { kilometraje: 'desc' }] });
   }
   async findOne(sedeId: string, id: string) {
     const c = await this.prisma.combustible.findFirst({ where: { id, sedeId } });
@@ -53,7 +56,7 @@ class CombustibleService {
 @Controller('combustible')
 class CombustibleController {
   constructor(private readonly service: CombustibleService) {}
-  @Get() findAll(@CurrentUser() u: JwtUser) { return this.service.findAll(u.sedeId); }
+  @Get() findAll(@CurrentUser() u: JwtUser, @Query('desde') desde?: string, @Query('hasta') hasta?: string) { return this.service.findAll(u.sedeId, rangoDe(desde, hasta)); }
   @Get(':id') findOne(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.findOne(u.sedeId, id); }
   @Post() create(@CurrentUser() u: JwtUser, @Body() dto: CreateCombustibleDto) { return this.service.create(u.sedeId, dto); }
   @Patch(':id') update(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: UpdateCombustibleDto) { return this.service.update(u.sedeId, id, dto); }

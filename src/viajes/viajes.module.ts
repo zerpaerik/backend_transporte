@@ -1,9 +1,12 @@
-import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
+import { Module, Injectable, NotFoundException, Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
 import { IsDateString, IsIn, IsOptional, IsString, IsNotEmpty, IsNumber, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
-import { CurrentUser, JwtUser } from '../common/decorators';
+import { Roles, CurrentUser, JwtUser } from '../common/decorators';
+import { idUnicoPorNombre } from '../common/nombres';
+import { rangoDe, filtroDia, filtroMomento } from '../common/rango-fechas';
 import { ComisionesModule, ComisionesService } from '../comisiones/comisiones.module';
+import { AlmacenService } from '../almacen/almacen.module';
 
 export class CreateViajeDto {
   @IsString() @IsNotEmpty({ message: 'La placa del tracto es obligatoria (agrega tractos en Flota).' }) placaTracto: string;
@@ -47,24 +50,34 @@ function toData(dto: Partial<CreateViajeDto>) {
   return data;
 }
 
+// Adjunto único legado de la cita (reemplazado por citaArchivos): es binario y no se usa en las
+// pantallas, así que no viaja en las respuestas de viajes.
+const SIN_ADJUNTO_LEGADO = { citaArchivo: true } as const;
+
 @Injectable()
 export class ViajesService {
-  constructor(private prisma: PrismaService, private comisiones: ComisionesService) {}
+  constructor(private prisma: PrismaService, private comisiones: ComisionesService, private almacen: AlmacenService) {}
 
-  // Un conductor solo ve sus propios viajes (se relacionan por su nombre).
-  findAll(sedeId: string, soloConductor?: string) {
+  // Un conductor solo ve sus propios viajes (se relacionan por su nombre). Con periodo, cuenta la
+  // fecha del viaje o, si no se ingresó, el día en que se registró.
+  findAll(sedeId: string, soloConductor?: string, periodo?: { desde?: string; hasta?: string } | null) {
     return this.prisma.viaje.findMany({
-      where: { sedeId, ...(soloConductor ? { conductor: soloConductor } : {}) },
+      where: {
+        sedeId,
+        ...(soloConductor ? { conductor: soloConductor } : {}),
+        ...(periodo ? { OR: [{ fechaViaje: filtroDia(periodo) }, { fechaViaje: null, createdAt: filtroMomento(periodo) }] } : {}),
+      },
       orderBy: { createdAt: 'desc' },
+      omit: SIN_ADJUNTO_LEGADO,
     });
   }
   async findOne(sedeId: string, id: string) {
-    const v = await this.prisma.viaje.findFirst({ where: { id, sedeId } });
+    const v = await this.prisma.viaje.findFirst({ where: { id, sedeId }, omit: SIN_ADJUNTO_LEGADO });
     if (!v) throw new NotFoundException('Viaje no encontrado');
     return v;
   }
   async findByCodigo(sedeId: string, codigo: string) {
-    const v = await this.prisma.viaje.findFirst({ where: { sedeId, codigo: codigo.trim().toUpperCase() } });
+    const v = await this.prisma.viaje.findFirst({ where: { sedeId, codigo: codigo.trim().toUpperCase() }, omit: SIN_ADJUNTO_LEGADO });
     if (!v) throw new NotFoundException('No existe un viaje con ese código');
     return v;
   }
@@ -75,12 +88,25 @@ export class ViajesService {
     return 'OP-' + String(n).padStart(4, '0');
   }
 
+  // Id del conductor o cliente registrado con ese nombre (vacío si es externo o el nombre es ambiguo).
+  // La planilla busca los viajes del conductor por este id, no por cómo se escribió su nombre.
+  private async conductorIdDe(sedeId: string, nombre?: string) {
+    if (!nombre?.trim()) return '';
+    return idUnicoPorNombre(await this.prisma.conductor.findMany({ where: { sedeId }, select: { id: true, nombre: true } }), nombre);
+  }
+  private async clienteIdDe(sedeId: string, nombre?: string) {
+    if (!nombre?.trim()) return '';
+    return idUnicoPorNombre(await this.prisma.cliente.findMany({ where: { sedeId }, select: { id: true, nombre: true } }), nombre);
+  }
+
   async create(sedeId: string, dto: CreateViajeDto) {
     const codigo = await this.nextCodigo(sedeId);
     const cli = await this.prisma.cliente.findFirst({ where: { sedeId, nombre: dto.cliente } });
     const comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? '', dto.tipoCarga ?? '');
+    const [conductorId, clienteId] = await Promise.all([this.conductorIdDe(sedeId, dto.conductor), this.clienteIdDe(sedeId, dto.cliente)]);
     return this.prisma.viaje.create({
-      data: { ...toData(dto), sedeId, codigo, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
+      data: { ...toData(dto), sedeId, codigo, conductorId, clienteId, clienteRuc: cli?.ruc ?? '', clienteDireccion: cli?.direccion ?? '', comisionChofer, contenedor: dto.contenedor ?? '', origen: dto.origen ?? '', destino: dto.destino ?? '', devolucion: dto.devolucion ?? '' },
+      omit: SIN_ADJUNTO_LEGADO,
     });
   }
   // Si cambia el destino o el tipo de carga se recalcula el bono del conductor (antes solo se
@@ -89,18 +115,30 @@ export class ViajesService {
   async update(sedeId: string, id: string, dto: UpdateViajeDto) {
     const v = await this.findOne(sedeId, id);
     const data: any = toData(dto);
+    if (dto.conductor !== undefined) data.conductorId = await this.conductorIdDe(sedeId, dto.conductor);
+    if (dto.cliente !== undefined) data.clienteId = await this.clienteIdDe(sedeId, dto.cliente);
     if ((dto.destino !== undefined || dto.tipoCarga !== undefined) && !v.comisionPagada) {
       data.comisionChofer = await this.comisiones.montoPara(sedeId, dto.destino ?? v.destino, dto.tipoCarga ?? v.tipoCarga);
     }
-    return this.prisma.viaje.update({ where: { id }, data });
+    return this.prisma.viaje.update({ where: { id }, data, omit: SIN_ADJUNTO_LEGADO });
   }
-  async remove(sedeId: string, id: string) { await this.findOne(sedeId, id); return this.prisma.viaje.delete({ where: { id } }); }
+  async remove(sedeId: string, id: string) {
+    await this.findOne(sedeId, id);
+    const adjuntos = await this.prisma.citaArchivo.findMany({ where: { viajeId: id, archivoClave: { not: null } }, select: { archivoClave: true } });
+    const borrado = await this.prisma.viaje.delete({ where: { id }, omit: SIN_ADJUNTO_LEGADO });
+    await this.almacen.borrar(adjuntos.map((a) => a.archivoClave)); // la cascada de la base no llega al almacenamiento
+    return borrado;
+  }
 }
 
+// Operaciones: los mismos roles que en el menú.
+@Roles('Administrador', 'Operador')
 @Controller('viajes')
 class ViajesController {
   constructor(private readonly service: ViajesService) {}
-  @Get() findAll(@CurrentUser() u: JwtUser) { return this.service.findAll(u.sedeId, u.rol === 'Conductor' ? u.nombre : undefined); }
+  @Get() findAll(@CurrentUser() u: JwtUser, @Query('desde') desde?: string, @Query('hasta') hasta?: string) {
+    return this.service.findAll(u.sedeId, u.rol === 'Conductor' ? u.nombre : undefined, rangoDe(desde, hasta));
+  }
   @Get('codigo/:codigo') byCodigo(@CurrentUser() u: JwtUser, @Param('codigo') codigo: string) { return this.service.findByCodigo(u.sedeId, codigo); }
   @Get(':id') findOne(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.service.findOne(u.sedeId, id); }
   @Post() create(@CurrentUser() u: JwtUser, @Body() dto: CreateViajeDto) { return this.service.create(u.sedeId, dto); }

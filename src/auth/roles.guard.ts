@@ -20,7 +20,8 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('No tienes permisos para este módulo.');
     }
 
-    // El rol Contable solo entra al gestor de archivos (con todo permitido allí).
+    // El rol Contable solo entra a las rutas que lo habilitan explícitamente: gestor de
+    // archivos, cobranzas (consulta y cobro de comprobantes) y detracciones.
     if (user?.rol === 'Contable') {
       if (required && required.includes('Contable')) return true;
       throw new ForbiddenException('No tienes permisos para este módulo.');

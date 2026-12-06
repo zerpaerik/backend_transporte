@@ -3,6 +3,7 @@
 
 # build
 /dist
+/.test-dist
 
 # env
 .env

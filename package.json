@@ -14,10 +14,11 @@
     "seed": "ts-node prisma/seed.ts",
     "limpiar": "ts-node prisma/limpiar.ts",
     "sedes": "ts-node prisma/sedes.ts",
-    "bonos": "ts-node prisma/bonos.ts"
-  },
-  "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "bonos": "ts-node prisma/bonos.ts",
+    "revisar-sedes": "ts-node prisma/revisar-sedes.ts",
+    "mover-archivos": "ts-node prisma/mover-archivos.ts",
+    "pretest": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\"",
+    "test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/**/*.spec.js\""
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

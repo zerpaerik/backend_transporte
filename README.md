@@ -62,8 +62,8 @@ Todos bajo el prefijo `/api`. Requieren `Authorization: Bearer <token>` salvo lo
 | GET/POST/PATCH/DELETE | `/ordenes` | Mantenimiento (órdenes) | Admin, Mecánico |
 | GET/POST/PATCH/DELETE | `/repuestos` | Repuestos | Admin, Mecánico |
 | GET/POST/PATCH/DELETE | `/neumaticos` | Neumáticos por posición | Admin, Mecánico |
-| GET/POST/PATCH/DELETE | `/viajes` | Operaciones / despachos | Admin, Operador |
-| GET/POST/PATCH/DELETE | `/facturas` | Facturación SUNAT | Admin, Operador |
+| GET/POST/PATCH/DELETE | `/viajes` | Operaciones / despachos (GET acepta `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`) | Admin, Operador |
+| GET/POST/PATCH/DELETE | `/facturas` | Facturación SUNAT (GET acepta `?desde=…&hasta=…`, por fecha de emisión) | Admin, Operador |
 | GET/POST/PATCH/DELETE | `/empleados` | Planilla / sueldos | Administrador |
 | GET/POST/PATCH/DELETE | `/usuarios` | Usuarios (contraseñas hasheadas) | Administrador |
 
@@ -100,12 +100,51 @@ Para agregar/editar sedes, ver la tabla `sedes` (seed en `prisma/seed.ts`).
 1. **New Project → Deploy from GitHub repo** → `zerpaerik/backend_transporte`.
 2. Agregar el plugin **PostgreSQL** (Railway inyecta `DATABASE_URL`).
 3. Variables de entorno:
-   - `JWT_SECRET` = un secreto largo y aleatorio
+   - `JWT_SECRET` = un secreto largo y aleatorio (**obligatorio**: sin él, o con el valor de
+     ejemplo de `.env.example`, el backend no arranca)
    - `JWT_EXPIRES_IN` = `1d`
    - `FRONTEND_URL` = la URL del frontend (o `*` en demo)
 4. Build: `npm run build` · Start: `npm start`
    (el `start` ejecuta `prisma migrate deploy` antes de arrancar).
 5. Para cargar datos de ejemplo la primera vez: `npm run seed` (Railway → Shell del servicio).
+
+## Lectura de documentos con IA (piloto, opcional)
+
+Lee constancias de pago (Cobranzas) y documentos con vencimiento (conductores y flota) para
+**proponer** los campos del formulario; la persona los revisa antes de guardar. Nunca guarda, emite
+ni paga sola, y si la IA falla o no está configurada las pantallas funcionan a mano como siempre.
+
+- Activar: `IA_PROVEEDOR=gemini` y `GEMINI_API_KEY` (llave de Google AI Studio). Modelo opcional en
+  `IA_MODELO` (por defecto `gemini-4-hydrogen`). En el **nivel gratuito** Google puede usar los
+  documentos enviados para mejorar sus productos; en el de pago no.
+- `POST /api/ia/leer-documento` devuelve los campos propuestos; `PATCH /api/ia/sugerencias/:id`
+  registra qué guardó la persona.
+- `GET /api/ia/metricas?dias=14` (Administrador): campos llenados por la IA y cuántos se corrigieron
+  (meta del piloto: menos de 1 de cada 10).
+- Los fallos quedan en los logs como `[ALERTA] IA_ERROR`.
+
+## Archivos en almacenamiento de objetos (R2, opcional)
+
+Fotos, documentos de flota y conductores, archivos de citas, adjuntos de facturas y la carpeta de
+archivos pueden guardarse en un bucket de **Cloudflare R2** (o cualquier almacenamiento compatible con
+S3) en vez de la base. Está **apagado** mientras no se configure: todo sigue en PostgreSQL.
+
+1. Crear un bucket **privado** y un token de API con permiso de lectura y escritura sobre él.
+2. Configurar `ALMACEN_ENDPOINT`, `ALMACEN_BUCKET`, `ALMACEN_ACCESS_KEY_ID` y
+   `ALMACEN_SECRET_ACCESS_KEY` (ver `.env.example`). Desde ese momento los archivos nuevos van al
+   bucket y la base guarda solo su clave.
+3. Los anteriores se siguen leyendo de la base. Para pasarlos: `npm run mover-archivos` (solo
+   informa) y `npm run mover-archivos -- --mover` (los mueve; se puede cortar y volver a correr).
+
+La API no cambia: las descargas siguen respondiendo `{ nombre, mime, base64 }`. Los fallos quedan en
+los logs como `[ALERTA] ALMACEN`. Una vez movidos los archivos, no quitar las variables: sin ellas
+esos archivos no se pueden abrir.
+
+## Mantenimiento
+
+- `npm run revisar-sedes`: lista las filas cuyo `sedeId` no corresponde a una empresa (las llaves
+  hacia `sedes` se crearon `NOT VALID` para no frenar el despliegue). Con `-- --validar` valida la
+  llave de cada tabla que ya está limpia.
 
 ## Estructura
 

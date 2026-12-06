@@ -4,24 +4,36 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { JwtUser } from '../common/decorators';
+import { LoginAttemptsService } from './login-attempts.service';
 
 @Injectable()
 export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
+    private intentos: LoginAttemptsService,
   ) {}
 
   async login(dto: LoginDto) {
+    // Cuenta bloqueada por intentos fallidos: se rechaza antes de revisar la contraseña.
+    this.intentos.verificar(dto.email);
+
     const sede = await this.prisma.sede.findFirst({ where: { OR: [{ id: dto.sedeId }, { codigo: dto.sedeId }], activa: true } });
     if (!sede) throw new UnauthorizedException('Sede inválida o inactiva.');
 
     const user = await this.prisma.usuario.findUnique({ where: { email: dto.email.toLowerCase() } });
-    if (!user) throw new UnauthorizedException('Correo o contraseña incorrectos.');
+    if (!user) {
+      this.intentos.registrarFallo(dto.email);
+      throw new UnauthorizedException('Correo o contraseña incorrectos.');
+    }
     if (!user.activo) throw new UnauthorizedException('El usuario está inactivo.');
 
     const ok = await bcrypt.compare(dto.password, user.password);
-    if (!ok) throw new UnauthorizedException('Correo o contraseña incorrectos.');
+    if (!ok) {
+      this.intentos.registrarFallo(dto.email);
+      throw new UnauthorizedException('Correo o contraseña incorrectos.');
+    }
+    this.intentos.limpiar(dto.email);
 
     const payload = {
       sub: user.id, email: user.email, nombre: user.nombre, rol: user.rol,
