@@ -513,10 +513,10 @@ describe('Servicio de IA: permisos, límites y medición', () => {
     assert.match(ultimaAlerta(), /^\[ALERTA\] IA_ERROR · Gemini no está disponible \(HTTP 503\)\. · motivo="servicio" · status=503 · tipo="rechazo_sunat"/);
   });
 
-  it('las métricas incluyen las lecturas nuevas, las explicaciones de rechazos y las cotizaciones', async () => {
+  it('las métricas incluyen las lecturas nuevas, las explicaciones de rechazos, las cotizaciones y las preguntas', async () => {
     const { svc } = servicio(null, [{ tipo: 'rechazo_sunat', estado: 'aceptada', camposAplicados: 0, camposCorregidos: 0 }]);
     const m = await svc.metricas('s1');
-    assert.deepEqual(m.porTipo.map((t) => t.tipo), ['comprobante_pago', 'vencimiento_documento', 'constancia_detraccion', 'cita_guia', 'voucher_combustible', 'rechazo_sunat', 'cotizacion_mensaje']);
+    assert.deepEqual(m.porTipo.map((t) => t.tipo), ['comprobante_pago', 'vencimiento_documento', 'constancia_detraccion', 'cita_guia', 'voucher_combustible', 'rechazo_sunat', 'cotizacion_mensaje', 'pregunta_dashboard']);
     assert.equal(m.porTipo.find((t) => t.tipo === 'rechazo_sunat')?.aceptadas, 1);
   });
 });

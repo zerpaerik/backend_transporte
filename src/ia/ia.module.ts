@@ -13,11 +13,12 @@ import {
   INSTRUCCIONES_COTIZACION, MAX_MENSAJE, OPERACIONES_BASE, ROLES_COTIZACION, TIPO_COTIZACION, correosDelMensaje,
   esquemaCotizacion, normalizarCotizacion, rucsDelMensaje, textoCotizacion, type PropuestaCotizacion,
 } from './cotizacion';
+import { ESQUEMA_PREGUNTA, INSTRUCCIONES_PREGUNTA, MAX_PREGUNTA, TIPO_PREGUNTA, normalizarPregunta, type Interpretacion } from './preguntas';
 import { NOTAS_GRE } from '../guias/notas-gre';
 
 // IA en los formularios: lee documentos y propone campos que la persona revisa y guarda, explica
-// rechazos de SUNAT o MiFact y ordena en servicios el pedido de un cliente para cotizarlo. Si la IA
-// no está configurada o falla, todo sigue funcionando a mano.
+// rechazos de SUNAT o MiFact, ordena en servicios el pedido de un cliente para cotizarlo e interpreta
+// preguntas del dashboard. Si la IA no está configurada o falla, todo sigue funcionando a mano.
 
 export const PROVEEDOR_IA = 'PROVEEDOR_IA';
 const MIMES_IA = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -40,6 +41,11 @@ class RedactarCotizacionDto {
   @IsString() @IsNotEmpty({ message: 'Pega el mensaje del cliente.' })
   @MaxLength(MAX_MENSAJE, { message: `El mensaje es muy largo: pega solo el pedido (hasta ${MAX_MENSAJE} caracteres).` }) mensaje: string;
   @IsString() @IsOptional() @MaxLength(64) cotizacionId?: string; // al editar una cotización existente
+}
+
+class PreguntaDto {
+  @IsString() @IsNotEmpty({ message: 'Escribe tu pregunta.' })
+  @MaxLength(MAX_PREGUNTA, { message: `La pregunta es muy larga (hasta ${MAX_PREGUNTA} caracteres).` }) pregunta: string;
 }
 
 class ResultadoDto {
@@ -91,11 +97,19 @@ const AVISOS_COTIZACION: Record<string, string> = {
   vacio: 'La IA no encontró en el mensaje un pedido de transporte. Completa la cotización a mano.',
 };
 
+const AVISOS_PREGUNTA: Record<string, string> = {
+  apagada: 'Las preguntas con IA no están configuradas.',
+  cuota: 'La IA alcanzó su límite de uso por ahora. Inténtalo más tarde.',
+  otro: 'La IA no está disponible en este momento. Inténtalo más tarde.',
+  otra: 'Por ahora puedo responder cuánto nos deben (en total o por cliente), cuánto se facturó, cuántos viajes se hicieron, el gasto en combustible y qué documentos vencen.',
+};
+
 // Cliente del catálogo reconocido en el mensaje por su RUC o su correo (sin IA).
 export type ClienteDelMensaje = { nombre: string; ruc: string; direccion: string } | null;
 
-// Tipos que se miden: los documentos que lee la IA, las explicaciones de rechazos y las cotizaciones.
-const TIPOS_IA = [...TIPOS_DOCUMENTO_IA, TIPO_RECHAZO, TIPO_COTIZACION];
+// Tipos que se miden: los documentos que lee la IA, las explicaciones de rechazos, las cotizaciones y
+// las preguntas del dashboard.
+const TIPOS_IA = [...TIPOS_DOCUMENTO_IA, TIPO_RECHAZO, TIPO_COTIZACION, TIPO_PREGUNTA];
 
 // Solo lo necesario para explicar un rechazo (sin XML, CDR ni archivos).
 const SELECT_FACTURA = {
@@ -256,6 +270,43 @@ export class IaService {
     return { id: registro.id, propuesta, cliente, aviso: '' };
   }
 
+  /**
+   * Interpreta una pregunta del dashboard: a la IA va solo la pregunta y vuelve una consulta del catálogo
+   * con sus parámetros (cliente, placa, periodo). La respuesta la calcula el sistema con las reglas de
+   * cada pantalla, nunca la IA. Si la pregunta no es del catálogo, se dice qué se puede preguntar.
+   * Lo que la persona responda a "¿Te sirvió?" se registra como aceptada (sí) o descartada (no).
+   */
+  async interpretarPregunta(u: JwtUser, dto: PreguntaDto, ahora = Date.now()): Promise<{ id: string; interpretacion: Interpretacion | null; aviso: string }> {
+    const pregunta = dto.pregunta.replace(/\s+/g, ' ').trim();
+    if (!pregunta) throw new BadRequestException('Escribe tu pregunta.');
+    if (!this.proveedor) return { id: '', interpretacion: null, aviso: AVISOS_PREGUNTA.apagada };
+    this.controlarUso(u.id, ahora);
+
+    const inicio = Date.now();
+    let datos: Record<string, unknown>;
+    let modelo: string;
+    try {
+      ({ datos, modelo } = await this.proveedor.leer({ instrucciones: INSTRUCCIONES_PREGUNTA, esquema: ESQUEMA_PREGUNTA, texto: `Pregunta: ${pregunta}` }));
+    } catch (e) {
+      const err = e instanceof ErrorIa ? e : new ErrorIa((e as Error)?.message || 'Error inesperado de la IA.', 'servicio');
+      alerta('IA_ERROR', err.message, { motivo: err.motivo, status: err.status || undefined, tipo: TIPO_PREGUNTA, sede: u.sedeCodigo });
+      return { id: '', interpretacion: null, aviso: AVISOS_PREGUNTA[err.motivo] ?? AVISOS_PREGUNTA.otro };
+    }
+
+    const interpretacion = normalizarPregunta(datos, hoyPeru());
+    const fuera = interpretacion.consulta === 'otra';
+    // Se guarda la pregunta con su interpretación: muestra qué se pregunta y qué falta en el catálogo.
+    // Una pregunta fuera del catálogo queda como descartada (no hubo respuesta que evaluar).
+    const registro = await this.prisma.iaSugerencia.create({
+      data: {
+        sedeId: u.sedeId, usuarioId: u.id, tipo: TIPO_PREGUNTA, entidadId: '', proveedor: this.proveedor.nombre, modelo,
+        propuesta: { pregunta, ...interpretacion }, duracionMs: Date.now() - inicio,
+        ...(fuera ? { estado: 'descartada', resueltaEn: new Date() } : {}),
+      },
+    });
+    return fuera ? { id: '', interpretacion: null, aviso: AVISOS_PREGUNTA.otra } : { id: registro.id, interpretacion, aviso: '' };
+  }
+
   private async clienteDelMensaje(sedeId: string, mensaje: string): Promise<ClienteDelMensaje> {
     const rucs = rucsDelMensaje(mensaje);
     const correos = correosDelMensaje(mensaje);
@@ -317,6 +368,7 @@ class IaController {
   @Get('estado') estado() { return this.service.estado(); }
   @Post('leer-documento') leer(@CurrentUser() u: JwtUser, @Body() dto: LeerDocumentoDto) { return this.service.leer(u, dto); }
   @Post('explicar-rechazo') explicarRechazo(@CurrentUser() u: JwtUser, @Body() dto: ExplicarRechazoDto) { return this.service.explicarRechazo(u, dto); }
+  @Post('pregunta') pregunta(@CurrentUser() u: JwtUser, @Body() dto: PreguntaDto) { return this.service.interpretarPregunta(u, dto); }
   @Post('redactar-cotizacion') redactarCotizacion(@CurrentUser() u: JwtUser, @Body() dto: RedactarCotizacionDto) { return this.service.redactarCotizacion(u, dto); }
   @Patch('sugerencias/:id') resultado(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: ResultadoDto) { return this.service.registrarResultado(u, id, dto); }
   @Roles('Administrador') @Get('metricas') metricas(@CurrentUser() u: JwtUser, @Query('dias') dias?: string) {
